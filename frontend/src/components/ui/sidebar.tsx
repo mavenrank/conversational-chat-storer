@@ -15,6 +15,7 @@ import { useMediaQuery } from "@/hooks/useMediaQuery";
 import { cn } from "@/lib/utils";
 import { Button } from "./button";
 import { ResizableHandle, ResizablePanel } from "./resizable";
+import { scaledPx } from "@/lib/uiScale";
 
 type SidebarContextValue = {
   open: boolean;
@@ -39,7 +40,7 @@ export function SidebarProvider({ children }: { children: ReactNode }) {
     () => localStorage.getItem("ccsweb.sidebar.open") !== "false",
   );
   const [openMobile, setOpenMobile] = useState(false);
-  const isMobile = useMediaQuery("(max-width: 679px)");
+  const isMobile = useMediaQuery(`(max-width: ${scaledPx(680) - 1}px)`);
   const toggleSidebar = useCallback(() => {
     if (isMobile) setOpenMobile((value) => !value);
     else setOpen((value) => !value);

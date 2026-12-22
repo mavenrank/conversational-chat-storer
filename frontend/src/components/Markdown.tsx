@@ -245,10 +245,21 @@ function inline(text: string): ReactNode[] {
       );
     } else if (token.startsWith("[")) {
       const link = /\[([^\]]+)\]\(([^)]+)\)/.exec(token);
+      const href = safeHref(link?.[2]);
+      if (!href) {
+        // Local paths and unsafe schemes (javascript:, data:, file:) stay inert text.
+        out.push(
+          <span key={key++} className="text-user" title={link?.[2]}>
+            {link?.[1]}
+          </span>,
+        );
+        last = match.index + token.length;
+        continue;
+      }
       out.push(
         <a
           key={key++}
-          href={link?.[2]}
+          href={href}
           target="_blank"
           rel="noreferrer noopener"
           className="text-user underline underline-offset-2 hover:text-read"
@@ -269,3 +280,15 @@ function inline(text: string): ReactNode[] {
   if (last < text.length) out.push(text.slice(last));
   return out;
 }
+
+/** Transcripts are untrusted: only web and mail links become clickable. */
+export function safeHref(raw: string | undefined): string | null {
+  if (!raw) return null;
+  try {
+    const url = new URL(raw.trim());
+    return ["http:", "https:", "mailto:"].includes(url.protocol) ? url.href : null;
+  } catch {
+    return null;
+  }
+}
+

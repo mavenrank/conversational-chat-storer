@@ -1,7 +1,6 @@
 import { X } from "lucide-react";
 import { cn } from "@/lib/utils";
 import type { Tab } from "@/hooks/useTabs";
-import { SOURCE_STYLE } from "@/lib/sources";
 import { SourceIcon } from "./SourceIcon";
 import type { SourceId } from "@/lib/types";
 
@@ -60,10 +59,7 @@ export function TabBar({
           >
             <SourceIcon
               source={tab.source as SourceId}
-              className={cn(
-                "h-3.5 w-3.5",
-                SOURCE_STYLE[tab.source as SourceId]?.text,
-              )}
+              className="h-3.5 w-3.5 shrink-0"
             />
             <span
               className={cn(

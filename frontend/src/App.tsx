@@ -184,6 +184,9 @@ function AppContent() {
                   sessionId={tabs.activeId}
                   onOpenSubagent={openSubagent}
                   showApprovalReviews={showApprovalReviews}
+                  onClose={
+                    tabs.activeId ? () => tabs.close(tabs.activeId!) : undefined
+                  }
                 />
               }
               right={
@@ -193,6 +196,7 @@ function AppContent() {
                     onOpenSubagent={openSubagent}
                     showApprovalReviews={showApprovalReviews}
                     compact
+                    onClose={() => setSubagent(null)}
                   />
                 ) : null
               }

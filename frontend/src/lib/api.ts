@@ -10,20 +10,40 @@ import type {
   SourceStatus,
   Stats,
   CostStats,
+  DeviceStatus,
 } from "./types";
+
+/** Carries the HTTP status so views can tell "gone" apart from "failed". */
+export class ApiError extends Error {
+  constructor(
+    readonly status: number,
+    message: string,
+  ) {
+    super(message);
+    this.name = "ApiError";
+  }
+}
+
+export function isNotFound(error: unknown): boolean {
+  return error instanceof ApiError && error.status === 404;
+}
 
 async function get<T>(path: string): Promise<T> {
   const response = await fetch(path, {
     headers: { Accept: "application/json" },
   });
   if (!response.ok) {
-    throw new Error(`${response.status} ${response.statusText} — ${path}`);
+    throw new ApiError(
+      response.status,
+      `${response.status} ${response.statusText} — ${path}`,
+    );
   }
   return response.json() as Promise<T>;
 }
 
 export const api = {
   sources: () => get<SourceStatus[]>("/api/sources"),
+  devices: () => get<DeviceStatus[]>("/api/devices"),
 
   sessions: async (
     params: {

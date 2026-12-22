@@ -1,4 +1,56 @@
-# History and UI work — October 2, 2026
+# History and UI work
+
+## December 22, 2026 — recovery after source-format changes
+
+- **Codex SQLite history.** Codex Desktop migrated history into
+  `thread_history_<n>.sqlite` (`legacy_to_paginated_v1`) and compressed older
+  rollouts to `rollout-*.jsonl.zst` (1,049 files, about 1 GB). Before this fix
+  they were invisible and restored tabs returned 404. `sources/codex_history.py` reads those threads read-only (WAL
+  included) and renders messages, reasoning, commands, diffs, web searches, MCP
+  calls, image views, compactions and spawned agents. Visible Codex chats went
+  from 80 to 393. Migrated threads carry no per-request usage, so their cost is
+  reported as unavailable rather than guessed.
+- **Claude Code.** Transcript scans are cached by file stamp (relisting 2 s to
+  0.02 s; opening a chat no longer rescans every transcript). Delegated runs in
+  `<session>/subagents/agent-*.jsonl` are listed as agent runs, linked to their
+  Agent/Task call through `.meta.json` `toolUseId`, and titled from their
+  description. Running status combines the last turn's stop reason with recency.
+- **Pricing.** Recorded spellings (`claude-opus-5-5`, provider prefixes, snapshot
+  dates) resolve to catalog keys. Added Claude Opus/Sonnet 5.6, Sonnet 5.5,
+  Haiku 5.5 (with its >100K tier), Opus 4.7/4.8 and Fable 5.1/5.2 standard rates.
+  Claude pricing reads usage straight from the transcript. Results persist to
+  `~/.ccsweb/cost-cache.json`, so a restart reprices only changed chats.
+  `gpt-6.1-terra`, `gpt-6.2-sol`, `gemini-3-pro-preview` and `codex-auto-review`
+  remain unpriced until verified rates are added.
+- **UI.** Compact two-line history rows (about 55 px, was 91 px) with date
+  headings while in latest order, a clear running count, a highlighted re-sort
+  control when newer activity arrives, loading skeletons, a readable transcript
+  measure, and a "no longer in your history" state with Close tab instead of a
+  raw 404 error (404s are not retried or polled).
+- **Measured.** Cold API start 20 s to 7.7 s (OpenCode's 4.4 GB database is most
+  of the rest); costs return from the persisted cache immediately.
+
+- **Compressed rollouts and exact counts.** `.jsonl.zst` rollouts are read
+  through `zstandard` everywhere plain rollouts are (listing, transcripts,
+  costs). Exact message counts no longer require opening a chat: a background
+  worker (`sources/codex_scans.py`) reads each changed thread once, newest
+  first, and persists the result to `~/.ccsweb/codex-scans.json`. The first full
+  pass took about 15 s; later starts reuse it.
+- **Other machines.** `peers.py` merges chat history from other machines running
+  `ccsweb` on their Tailscale address. Configure `~/.ccsweb/peers.json`
+  (`name`, `url`, `token`, optional `poll_seconds`). Remote ids are
+  `@<device>/<source>:<id>`, rows show the device, and costs come from the
+  machine that holds the files. Any non-loopback request needs the shared token
+  (`CCSWEB_TOKEN` or `~/.ccsweb/token`), and `ccsweb --host` refuses a network
+  address without one.
+- **UI.** The app is drawn at 130% (CSS `zoom` on `<html>`; breakpoints are
+  pre-multiplied, see `lib/uiScale.ts`). History rows and source filters are
+  neutral instead of colored per lab. HTML documents in chats render as source
+  by default; Preview uses a sandboxed iframe with a CSP that blocks scripts,
+  forms and network requests. Markdown links allow only http(s) and mailto.
+
+## October 2, 2026
+
 
 The paused checkpoint was resumed and its remaining implementation and validation
 completed. This file records the resulting behavior and follow-up boundaries.

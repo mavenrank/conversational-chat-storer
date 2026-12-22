@@ -2,13 +2,23 @@
 
 from __future__ import annotations
 
+import hmac
+from ipaddress import ip_address
 from pathlib import Path
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 
 from ccsweb.api.routes import router
-from ccsweb.config import get_settings
+from ccsweb.config import access_token, get_settings
+
+
+def _loopback(host: str | None) -> bool:
+    try:
+        return host is not None and ip_address(host).is_loopback
+    except ValueError:
+        return host == "localhost"
 
 
 def _version() -> str:
@@ -22,7 +32,7 @@ def _version() -> str:
 def create_app() -> FastAPI:
     settings = get_settings()
     app = FastAPI(
-        title="Conversational Chat Storer",
+        title="CCS",
         description="Unified viewer for AI coding-tool chat history.",
         version=_version(),
     )
@@ -34,6 +44,17 @@ def create_app() -> FastAPI:
         allow_headers=["*"],
     )
     app.include_router(router)
+
+    @app.middleware("http")
+    async def require_token(request: Request, call_next):
+        # Chat history is private: anything not on this machine must prove the
+        # shared token, even inside the tailnet.
+        if not _loopback(request.client.host if request.client else None):
+            token = access_token()
+            sent = request.headers.get("authorization", "").removeprefix("Bearer ").strip()
+            if not token or not hmac.compare_digest(sent, token):
+                return JSONResponse({"detail": "token required"}, status_code=401)
+        return await call_next(request)
 
     @app.get("/health")
     def health() -> dict[str, str]:

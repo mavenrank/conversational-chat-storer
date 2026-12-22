@@ -216,6 +216,8 @@ class SessionSummary(BaseModel):
 
     #: Where the data came from on disk, shown in the UI and used for debugging.
     source_path: str = ""
+    #: The machine that recorded it; ``None`` means this one.
+    device: str | None = None
 
 
 class SessionDetail(SessionSummary):

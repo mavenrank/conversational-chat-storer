@@ -129,6 +129,11 @@
   }
 }
 
+@theme {
+  /* 640px at 130% scale. */
+  --breakpoint-sm: 832px;
+}
+
 @theme inline {
   --color-background: hsl(var(--background));
   --color-foreground: hsl(var(--foreground));
@@ -189,6 +194,16 @@
 @layer base {
   * {
     border-color: hsl(var(--border));
+  }
+
+  /*
+   * The whole UI is drawn at 130%: that is the size it was tuned at in the
+   * browser, so it is the app's 100%. CSS zoom scales px sizes too, which a rem
+   * change would not. Media queries still see unzoomed viewport pixels, so
+   * breakpoints are written pre-multiplied (see lib/uiScale.ts).
+   */
+  html {
+    zoom: 1.3;
   }
 
   html,

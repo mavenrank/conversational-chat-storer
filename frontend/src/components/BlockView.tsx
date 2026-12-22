@@ -17,6 +17,7 @@ import { Accordion, type Tone } from "./Accordion";
 import { Button } from "./ui/button";
 import { CopyButton } from "./CopyButton";
 import { Diff } from "./Diff";
+import { findHtml, HtmlDocument, looksLikeHtmlDocument } from "./HtmlDocument";
 import { Markdown } from "./Markdown";
 
 interface BlockViewProps {
@@ -387,7 +388,11 @@ function Body({
       );
     case "file_read":
     case "file_write":
-      return <Code text={detail.content} />;
+      return /\.html?$/i.test(detail.path) || looksLikeHtmlDocument(detail.content) ? (
+        <HtmlDocument html={detail.content} />
+      ) : (
+        <Code text={detail.content} />
+      );
     case "command":
       return (
         <div>
@@ -434,7 +439,9 @@ function Body({
           )}
         </div>
       );
-    default:
+    default: {
+      const html = findHtml(detail.input ?? {}, detail.output);
+      if (html) return <HtmlDocument html={html} />;
       return (
         <div>
           {Object.keys(detail.input ?? {}).length > 0 && (
@@ -443,6 +450,7 @@ function Body({
           {detail.output && <Code text={detail.output} />}
         </div>
       );
+    }
   }
 }
 

@@ -1,5 +1,5 @@
 {
-  "verified_at": "2026-10-02",
+  "verified_at": "2026-12-22",
   "basis": "Current standard text API rates; API equivalent, not subscription charges or historical invoices.",
   "sources": [
     {
@@ -177,6 +177,94 @@
       "cache_read": 0.05,
       "cache_write": null,
       "cache_write_1h": null,
+      "long_context_threshold": 0,
+      "long_input_multiplier": 1,
+      "long_output_multiplier": 1
+    },
+    "claude-opus-5.6": {
+      "provider": "anthropic",
+      "input": 4,
+      "output": 20,
+      "cache_read": 0.2,
+      "cache_write": 5.0,
+      "cache_write_1h": 8,
+      "long_context_threshold": 0,
+      "long_input_multiplier": 1,
+      "long_output_multiplier": 1
+    },
+    "claude-sonnet-5.6": {
+      "provider": "anthropic",
+      "input": 2,
+      "output": 10,
+      "cache_read": 0.1,
+      "cache_write": 2.5,
+      "cache_write_1h": 4,
+      "long_context_threshold": 0,
+      "long_input_multiplier": 1,
+      "long_output_multiplier": 1
+    },
+    "claude-sonnet-5.5": {
+      "provider": "anthropic",
+      "input": 2,
+      "output": 10,
+      "cache_read": 0.1,
+      "cache_write": 2.5,
+      "cache_write_1h": 4,
+      "long_context_threshold": 0,
+      "long_input_multiplier": 1,
+      "long_output_multiplier": 1
+    },
+    "claude-haiku-5.5": {
+      "provider": "anthropic",
+      "input": 0.1,
+      "output": 0.5,
+      "cache_read": 0.01,
+      "cache_write": 0.125,
+      "cache_write_1h": 0.2,
+      "long_context_threshold": 100000,
+      "long_input_multiplier": 5,
+      "long_output_multiplier": 5
+    },
+    "claude-opus-4-8": {
+      "provider": "anthropic",
+      "input": 5,
+      "output": 25,
+      "cache_read": 0.5,
+      "cache_write": 6.25,
+      "cache_write_1h": 10,
+      "long_context_threshold": 0,
+      "long_input_multiplier": 1,
+      "long_output_multiplier": 1
+    },
+    "claude-opus-4-7": {
+      "provider": "anthropic",
+      "input": 5,
+      "output": 25,
+      "cache_read": 0.5,
+      "cache_write": 6.25,
+      "cache_write_1h": 10,
+      "long_context_threshold": 0,
+      "long_input_multiplier": 1,
+      "long_output_multiplier": 1
+    },
+    "claude-fable-5.2": {
+      "provider": "anthropic",
+      "input": 8,
+      "output": 40,
+      "cache_read": 0.2,
+      "cache_write": 10.0,
+      "cache_write_1h": 16,
+      "long_context_threshold": 0,
+      "long_input_multiplier": 1,
+      "long_output_multiplier": 1
+    },
+    "claude-fable-5.1": {
+      "provider": "anthropic",
+      "input": 10,
+      "output": 50,
+      "cache_read": 0.5,
+      "cache_write": 12.5,
+      "cache_write_1h": 20,
       "long_context_threshold": 0,
       "long_input_multiplier": 1,
       "long_output_multiplier": 1

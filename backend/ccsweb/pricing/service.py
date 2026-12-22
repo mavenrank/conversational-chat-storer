@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import json
 import logging
+import os
 from datetime import UTC, datetime
 from pathlib import Path
 from threading import RLock, Thread
@@ -10,21 +12,77 @@ from time import monotonic
 
 from ccsweb.models import SessionSummary
 from ccsweb.models.session import CostEstimate
-from ccsweb.pricing.estimates import codex_requests, estimate, rates, transcript_requests
+from ccsweb.pricing.estimates import (
+    claude_requests,
+    codex_requests,
+    estimate,
+    rates,
+    transcript_requests,
+)
 from ccsweb.registry import Registry
+from ccsweb.sources.codex_history import SEPARATOR as CODEX_HISTORY
 
 logger = logging.getLogger(__name__)
 
 
+CACHE_VERSION = 2
+
+
 class CostService:
-    def __init__(self, registry: Registry) -> None:
+    """Prices every chat in the background.
+
+    Results are cached per transcript signature and persisted to disk, so a
+    restart only reprices chats that changed instead of rereading every
+    transcript (hundreds of MB on a busy machine) on each launch.
+    """
+
+    def __init__(self, registry: Registry, cache_path: Path | None = None) -> None:
         self.registry = registry
+        self.cache_path = cache_path
         self._lock = RLock()
         self._running = False
         self._last_refresh = -30.0
         self._cache: dict[str, tuple[tuple, CostEstimate]] = {}
+        self._remote: dict[str, CostEstimate] = {}
         self._stats: dict = {}
         self._error: str | None = None
+        self._load()
+
+    def _load(self) -> None:
+        if not self.cache_path:
+            return
+        try:
+            data = json.loads(self.cache_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return
+        if data.get("version") != CACHE_VERSION or data.get("rates") != rates()["verified_at"]:
+            return
+        for key, (signature, value) in (data.get("sessions") or {}).items():
+            try:
+                self._cache[key] = _freeze(signature), CostEstimate.model_validate(value)
+            except (TypeError, ValueError):
+                continue
+
+    def _save(self) -> None:
+        if not self.cache_path:
+            return
+        with self._lock:
+            payload = {
+                "version": CACHE_VERSION,
+                "rates": rates()["verified_at"],
+                "sessions": {
+                    key: [list(sig), est.model_dump(mode="json")]
+                    for key, (sig, est) in self._cache.items()
+                    if not est.is_stale
+                },
+            }
+        try:
+            self.cache_path.parent.mkdir(parents=True, exist_ok=True)
+            temp = self.cache_path.with_suffix(".tmp")
+            temp.write_text(json.dumps(payload), encoding="utf-8")
+            os.replace(temp, self.cache_path)
+        except OSError:
+            logger.warning("Could not save the cost cache", exc_info=True)
 
     def snapshot(self, force: bool = False) -> dict:
         with self._lock:
@@ -52,6 +110,10 @@ class CostService:
             }
 
     def session(self, summary: SessionSummary) -> CostEstimate | None:
+        if summary.device is not None:
+            with self._lock:
+                remote = self._remote.get(summary.id)
+            return summary.cost_estimate or (remote.model_copy(deep=True) if remote else None)
         with self._lock:
             cached = self._cache.get(summary.id)
             if cached and cached[0] == self._signature(summary):
@@ -63,6 +125,10 @@ class CostService:
 
     @staticmethod
     def _signature(session: SessionSummary) -> tuple:
+        return _freeze(CostService._raw_signature(session))
+
+    @staticmethod
+    def _raw_signature(session: SessionSummary) -> tuple:
         try:
             stat = Path(session.source_path).stat()
             file = (stat.st_mtime_ns, stat.st_size)
@@ -102,6 +168,20 @@ class CostService:
         unknown = set()
         live_ids = set()
         for summary in sessions:
+            if summary.device is not None and summary.usage.cost_usd is None:
+                # Another machine priced its own files; take its result as-is.
+                priced = summary.cost_estimate
+                if priced is not None:
+                    if priced.estimated_usd is not None:
+                        estimated += priced.estimated_usd
+                        stats["estimated_sessions"] += 1
+                    if not priced.complete:
+                        stats["unpriced_sessions"] += 1
+                    unknown.update(priced.unpriced_models)
+                    with self._lock:
+                        self._remote[summary.id] = priced
+                stats["processed_sessions"] += 1
+                continue
             if summary.usage.cost_usd is not None:
                 stats["recorded_usd"] += summary.usage.cost_usd
             else:
@@ -114,8 +194,13 @@ class CostService:
                 else:
                     failed = False
                     try:
-                        if summary.source == "codex":
+                        if summary.source == "codex" and CODEX_HISTORY in summary.source_path:
+                            # Migrated threads keep no per-request usage.
+                            requests = []
+                        elif summary.source == "codex":
                             requests = codex_requests(Path(summary.source_path))
+                        elif summary.source == "claude" and Path(summary.source_path).is_file():
+                            requests = claude_requests(Path(summary.source_path))
                         else:
                             detail = self.registry.get_session(summary.id)
                             requests = transcript_requests(detail) if detail else []
@@ -153,3 +238,12 @@ class CostService:
         with self._lock:
             self._stats = stats
             self._cache = {key: value for key, value in self._cache.items() if key in live_ids}
+        self._save()
+
+
+def _freeze(value):
+    """JSON round-trips tuples as lists; signatures must compare equal either way."""
+    if isinstance(value, (list, tuple)):
+        return tuple(_freeze(v) for v in value)
+    return value
+

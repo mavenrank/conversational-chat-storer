@@ -40,15 +40,41 @@ class Settings(BaseModel):
     cors_origins: list[str] = ["http://localhost:5173", "http://127.0.0.1:5173"]
 
 
+def device_name() -> str:
+    """How this machine is labelled on the others (``CCSWEB_DEVICE`` overrides)."""
+    import socket
+
+    raw = os.environ.get(f"{_ENV_PREFIX}DEVICE") or socket.gethostname()
+    return raw.removesuffix(".local")
+
+
+def access_token() -> str:
+    """Shared secret other machines must send; ``CCSWEB_TOKEN`` or ``~/.ccsweb/token``."""
+    raw = os.environ.get(f"{_ENV_PREFIX}TOKEN")
+    if raw:
+        return raw.strip()
+    try:
+        return (Path.home() / ".ccsweb" / "token").read_text(encoding="utf-8").strip()
+    except OSError:
+        return ""
+
+
 def _path_from_env(name: str, default: Path) -> Path:
     raw = os.environ.get(f"{_ENV_PREFIX}{name}")
     return Path(raw).expanduser() if raw else default
 
 
 def _windows_appdata() -> Path:
+    """VS Code's user-data parent: %APPDATA% on Windows, its equivalents elsewhere."""
+    import sys
+
     raw = os.environ.get("APPDATA")
     if raw:
         return Path(raw)
+    if sys.platform == "darwin":
+        return Path.home() / "Library" / "Application Support"
+    if sys.platform.startswith("linux"):
+        return Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
     return Path.home() / "AppData" / "Roaming"
 
 
@@ -58,16 +84,12 @@ def get_settings() -> Settings:
     return Settings(
         claude_root=_path_from_env("CLAUDE_ROOT", home / ".claude"),
         gemini_root=_path_from_env("GEMINI_ROOT", home / ".gemini"),
-        opencode_root=_path_from_env(
-            "OPENCODE_ROOT", home / ".local" / "share" / "opencode"
-        ),
+        opencode_root=_path_from_env("OPENCODE_ROOT", home / ".local" / "share" / "opencode"),
         kilocode_root=_path_from_env(
             "KILOCODE_ROOT",
             _windows_appdata() / "Code" / "User" / "globalStorage" / "kilocode.kilo-code",
         ),
         codex_root=_path_from_env("CODEX_ROOT", home / ".codex"),
         archive_root=_path_from_env("ARCHIVE_ROOT", home / ".ccsweb" / "archive"),
-        elide_threshold_bytes=int(
-            os.environ.get(f"{_ENV_PREFIX}ELIDE_THRESHOLD", "2000")
-        ),
+        elide_threshold_bytes=int(os.environ.get(f"{_ENV_PREFIX}ELIDE_THRESHOLD", "2000")),
     )

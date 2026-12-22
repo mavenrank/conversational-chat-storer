@@ -130,9 +130,9 @@ def test_missing_ledger_usage_and_unpriced_tool_tokens_make_estimates_partial():
 
 
 def test_failed_session_is_retried_without_requiring_a_file_change(tmp_path):
-    path = tmp_path / "claude.jsonl"
+    path = tmp_path / "gemini.json"
     path.write_text("unchanged")
-    summary = SessionSummary(id="claude:c", source="claude", source_path=str(path))
+    summary = SessionSummary(id="gemini:c", source="gemini", source_path=str(path))
 
     class RegistryStub:
         fail = True
@@ -145,12 +145,13 @@ def test_failed_session_is_retried_without_requiring_a_file_change(tmp_path):
                 raise RuntimeError("Temporary read failure")
             return SessionDetail(
                 id=id,
-                source="claude",
+                source="gemini",
                 messages=[
                     Message(
                         id="m",
                         role="assistant",
-                        model="claude-opus-5",
+                        model="gemini-3-flash-preview",
+                        provider="google",
                         usage=Usage(input_tokens=100),
                     )
                 ],
@@ -204,3 +205,59 @@ def test_background_refresh_coalesces_requests_and_manual_refresh_bypasses_throt
     service.snapshot(force=True)
     assert entered.wait(2) and finished.wait(2)
     assert registry.calls == 2
+
+
+def test_recorded_model_spellings_resolve_to_one_rate():
+    from ccsweb.pricing.estimates import resolve_model
+
+    assert resolve_model("claude-opus-5-5") == "claude-opus-5.5"
+    assert resolve_model("anthropic/claude-opus-5-5") == "claude-opus-5.5"
+    assert resolve_model("claude-haiku-4-5-20251001") == "claude-haiku-4-5"
+    assert resolve_model("claude-sonnet-4.6") == "claude-sonnet-4-6"
+    assert resolve_model("<synthetic>") is None
+
+
+def test_claude_costs_read_usage_once_per_request_without_building_a_transcript(tmp_path):
+    import json
+
+    from ccsweb.pricing.estimates import claude_requests
+
+    usage = {"input_tokens": 1000, "output_tokens": 100, "cache_read_input_tokens": 0}
+    lines = [
+        {"type": "user", "message": {"role": "user", "content": "hi"}},
+        {"type": "assistant", "requestId": "r1",
+         "message": {"model": "claude-opus-5-5", "usage": usage, "content": []}},
+        {"type": "assistant", "requestId": "r1",
+         "message": {"model": "claude-opus-5-5", "usage": usage, "content": []}},
+    ]
+    path = tmp_path / "s.jsonl"
+    path.write_text("\n".join(json.dumps(line) for line in lines))
+    result = estimate(claude_requests(path))
+    assert result.priced_requests == 1
+    assert result.estimated_usd == round((1000 * 4 + 100 * 20) / 1_000_000, 6)
+
+
+def test_cost_cache_survives_a_restart(tmp_path):
+    path = tmp_path / "claude.jsonl"
+    path.write_text("{}")
+    summary = SessionSummary(id="gemini:c", source="gemini", source_path=str(path))
+    reads = []
+
+    class RegistryStub:
+        def list_sessions(self, **kwargs):
+            return [summary]
+
+        def get_session(self, id):
+            reads.append(id)
+            return SessionDetail(id=id, source="gemini", messages=[
+                Message(id="m", role="assistant", model="gemini-3-flash-preview",
+                        provider="google", usage=Usage(input_tokens=100))])
+
+    cache = tmp_path / "cost-cache.json"
+    CostService(RegistryStub(), cache_path=cache)._calculate()
+    assert cache.exists() and len(reads) == 1
+    restarted = CostService(RegistryStub(), cache_path=cache)
+    restarted._calculate()
+    assert len(reads) == 1
+    assert restarted.session(summary).complete
+

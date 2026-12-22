@@ -497,3 +497,43 @@ def test_older_injected_context_and_attachment_context_are_not_human_prompts(tmp
     assert detail.user_message_count == 1
     assert [m.role for m in detail.messages] == ["user", "info", "assistant"]
     assert "[Attached image]" in detail.messages[1].text
+
+
+def test_compressed_rollouts_list_and_get_exact_counts_from_the_scan_cache(
+    tmp_path: Path, monkeypatch
+):
+    import zstandard
+
+    import ccsweb.sources.codex as codex
+    from ccsweb.sources.codex_scans import ScanCache
+
+    plain = write(
+        tmp_path,
+        "chat",
+        [meta("chat"), item("UserMessage", "u", "Question"), item("AgentMessage", "a", "Answer")],
+    )
+    packed = plain.with_name(plain.name + ".zst")
+    packed.write_bytes(zstandard.ZstdCompressor().compress(plain.read_bytes()))
+    plain.unlink()
+    db = state(tmp_path, packed)
+    db.close()
+    # Scans run on the test thread so the assertions are deterministic.
+    monkeypatch.setattr(ScanCache, "_ensure_worker", lambda self: None)
+    cache = tmp_path / "scans.json"
+
+    adapter = CodexAdapter(tmp_path, scan_cache=cache)
+    listed = adapter.list_sessions()
+    assert [s.title for s in listed] == ["Saved name"]
+    assert not listed[0].counts_exact
+    assert adapter._scans.pending() == 1
+
+    adapter._scans.drain()
+    exact = adapter.list_sessions()[0]
+    assert exact.counts_exact
+    assert (exact.message_count, exact.user_message_count) == (2, 1)
+    assert [m.role for m in adapter.get_session("chat").messages] == ["user", "assistant"]
+
+    # A restart reuses the saved scan instead of reading the archive again.
+    monkeypatch.setattr(codex, "iter_jsonl", lambda p: pytest.fail("rescanned"))
+    again = CodexAdapter(tmp_path, scan_cache=cache).list_sessions()[0]
+    assert again.counts_exact and again.message_count == 2

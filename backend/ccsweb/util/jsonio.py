@@ -7,9 +7,30 @@ listing, so every helper here degrades instead of raising.
 
 from __future__ import annotations
 
+import io
 import json
+from collections.abc import Iterator
 from pathlib import Path
-from typing import Any, Iterator
+from typing import IO, Any
+
+import zstandard
+
+
+def open_text(path: Path) -> IO[str]:
+    """Open a text log, transparently decompressing ``*.zst`` archives.
+
+    Codex compresses older rollouts to ``rollout-*.jsonl.zst``; callers read them
+    exactly like the plain files they replaced.
+    """
+    if path.suffix == ".zst":
+        raw = path.open("rb")
+        try:
+            stream = zstandard.ZstdDecompressor().stream_reader(raw, closefd=True)
+        except Exception:
+            raw.close()
+            raise OSError(f"unreadable zstd file: {path}") from None
+        return io.TextIOWrapper(stream, encoding="utf-8", errors="replace")
+    return path.open("r", encoding="utf-8", errors="replace")
 
 
 def read_json(path: Path) -> Any:
@@ -28,18 +49,22 @@ def iter_jsonl(path: Path) -> Iterator[dict[str, Any]]:
     line of a transcript that is still being appended to.
     """
     try:
-        handle = path.open("r", encoding="utf-8", errors="replace")
+        handle = open_text(path)
     except OSError:
         return
 
     with handle:
-        for line in handle:
-            line = line.strip()
-            if not line:
-                continue
-            try:
-                record = json.loads(line)
-            except ValueError:
-                continue
-            if isinstance(record, dict):
-                yield record
+        try:
+            for line in handle:
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    record = json.loads(line)
+                except ValueError:
+                    continue
+                if isinstance(record, dict):
+                    yield record
+        except (OSError, zstandard.ZstdError):
+            # A truncated or corrupt archive ends the stream; keep what was read.
+            return

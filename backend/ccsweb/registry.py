@@ -18,6 +18,7 @@ from time import monotonic
 
 from ccsweb.config import Settings, get_settings
 from ccsweb.models import SessionDetail, SessionSummary
+from ccsweb.peers import Peer, load_peers, split_peer_id
 from ccsweb.sources.base import SourceAdapter
 from ccsweb.sources.claude import ClaudeAdapter
 from ccsweb.sources.codex import CodexAdapter
@@ -43,6 +44,7 @@ class SourceStatus:
 @dataclass
 class Registry:
     adapters: dict[str, SourceAdapter] = field(default_factory=dict)
+    peers: list[Peer] = field(default_factory=list)
     index_ttl_seconds: float = 5
     _index: dict[str, tuple[float, list[SessionSummary]]] = field(default_factory=dict, init=False)
     _index_lock: RLock = field(default_factory=RLock, init=False, repr=False)
@@ -55,10 +57,14 @@ class Registry:
             OpenCodeAdapter(settings.opencode_root),
             GeminiAdapter(settings.gemini_root),
             KilocodeAdapter(settings.kilocode_root),
-            CodexAdapter(settings.codex_root),
+            CodexAdapter(
+                settings.codex_root,
+                scan_cache=settings.archive_root.parent / "codex-scans.json",
+            ),
         ]
         return cls(
             adapters={a.source_id: a for a in adapters},
+            peers=load_peers(settings.archive_root.parent / "peers.json"),
             index_ttl_seconds=settings.index_ttl_seconds,
         )
 
@@ -103,8 +109,9 @@ class Registry:
         include_subagents: bool = False,
         include_approval_reviews: bool = False,
         include_forks: bool = False,
+        include_peers: bool = True,
     ) -> list[SessionSummary]:
-        """Merged, newest-first listing across sources."""
+        """Merged, newest-first listing across sources and, by default, other machines."""
         merged: list[SessionSummary] = []
         for source_id, adapter in self.adapters.items():
             if sources and source_id not in sources:
@@ -132,10 +139,26 @@ class Registry:
                     session.fork_of = make_global_id(source_id, session.fork_of)
                 merged.append(session)
 
+        for peer in self.peers if include_peers else ():
+            for session in peer.list_sessions():
+                if sources and session.source not in sources:
+                    continue
+                if session.is_subagent and not include_subagents:
+                    continue
+                if session.is_approval_review and not include_approval_reviews:
+                    continue
+                if session.is_fork and not include_forks:
+                    continue
+                merged.append(session.model_copy(deep=True))
+
         merged.sort(key=_sort_key, reverse=True)
         return merged
 
     def get_session(self, global_id: str) -> SessionDetail | None:
+        remote = split_peer_id(global_id)
+        if remote is not None:
+            peer = next((p for p in self.peers if p.name == remote[0]), None)
+            return peer.get_session(remote[1]) if peer else None
         parsed = split_global_id(global_id)
         if parsed is None:
             return None
@@ -161,6 +184,12 @@ class Registry:
                 child.parent_session_id = make_global_id(source_id, child.parent_session_id)
             if child.fork_of:
                 child.fork_of = make_global_id(source_id, child.fork_of)
+        # Agent-run links inside the transcript must open by the same global id.
+        for message in session.messages:
+            for block in message.blocks:
+                detail = getattr(block, "detail", None)
+                if getattr(detail, "child_session_id", None):
+                    detail.child_session_id = make_global_id(source_id, detail.child_session_id)
         return session
 
 

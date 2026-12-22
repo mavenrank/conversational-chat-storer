@@ -1,7 +1,8 @@
-import { useMemo, type ReactNode } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import {
   ArrowDownWideNarrow,
   GitBranch,
+  Laptop,
   Search,
   ShieldCheck,
   X,
@@ -9,7 +10,12 @@ import {
 import { useQuery } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import type { SessionSummary } from "@/lib/types";
-import { formatDateTime, formatRelative, formatTokens } from "@/lib/format";
+import {
+  dateGroup,
+  formatDateTime,
+  formatShortRelative,
+  formatTokens,
+} from "@/lib/format";
 import { SOURCE_STYLE } from "@/lib/sources";
 import { cn } from "@/lib/utils";
 import { SourceIcon } from "./SourceIcon";
@@ -62,17 +68,29 @@ export function SessionList({
     queryFn: api.sources,
     refetchInterval: 30_000,
   });
+  const { data: devices } = useQuery({
+    queryKey: ["devices"],
+    queryFn: api.devices,
+    refetchInterval: 60_000,
+  });
+  // "" is every machine; the local machine's chats carry device = null.
+  const [device, setDevice] = useState("");
+  const localName = devices?.find((d) => d.local)?.name ?? "This device";
   const visible = useMemo(() => {
     const needle = filter.trim().toLowerCase();
-    return needle
-      ? sessions.filter(
-          (s) =>
-            s.title.toLowerCase().includes(needle) ||
-            s.cwd.toLowerCase().includes(needle) ||
-            s.models.some((m) => m.toLowerCase().includes(needle)),
-        )
-      : sessions;
-  }, [sessions, filter]);
+    return sessions.filter((s) => {
+      if (device && (s.device ?? localName) !== device) return false;
+      return (
+        !needle ||
+        s.title.toLowerCase().includes(needle) ||
+        s.cwd.toLowerCase().includes(needle) ||
+        (s.device ?? "").toLowerCase().includes(needle) ||
+        s.models.some((m) => m.toLowerCase().includes(needle))
+      );
+    });
+  }, [sessions, filter, device, localName]);
+  // Date headings only make sense while rows are in latest-activity order.
+  const showGroups = !canSortByLatest && !filter.trim();
   const runningCount = visible.filter(
     (session) => session.run_status === "running",
   ).length;
@@ -101,23 +119,37 @@ export function SessionList({
           </div>
         </div>
         <div className="flex min-h-6 items-center justify-between gap-2 text-[11px] text-muted-foreground">
-          <span
-            className="inline-flex items-center gap-1.5"
-            aria-label={`${runningCount} running chats`}
-            title={`${runningCount} chats have recent unfinished turns`}
-          >
-            <RunSpinner size={12} active={runningCount > 0} />
-            <span aria-hidden="true">{runningCount}</span>
-          </span>
+          {runningCount > 0 ? (
+            <span
+              className="inline-flex items-center gap-1.5 font-medium text-add"
+              title="Chats with an unfinished turn and recent activity"
+            >
+              <RunSpinner size={12} active />
+              {runningCount} running
+            </span>
+          ) : (
+            <span title="No chat has an unfinished turn with recent activity">
+              Nothing running
+            </span>
+          )}
           <button
             type="button"
             onClick={onSortByLatest}
             disabled={!canSortByLatest}
-            title="Apply latest activity order. Background updates keep rows in place."
-            className="inline-flex items-center gap-1 rounded px-1 py-0.5 hover:bg-accent hover:text-foreground disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            title={
+              canSortByLatest
+                ? "Newer activity arrived. Rows stay put until you re-sort."
+                : "Already in latest-activity order"
+            }
+            className={cn(
+              "inline-flex items-center gap-1 rounded-full px-2 py-0.5 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+              canSortByLatest
+                ? "bg-primary/10 font-medium text-foreground hover:bg-primary/20"
+                : "opacity-40",
+            )}
           >
             <ArrowDownWideNarrow size={12} />
-            Sort by latest
+            {canSortByLatest ? "New activity · Sort" : "Latest first"}
           </button>
         </div>
         <ToggleGroup
@@ -129,7 +161,7 @@ export function SessionList({
           className="grid grid-cols-5 gap-1"
         >
           {availableSources?.map((source) => {
-            const style = SOURCE_STYLE[source.id];
+            const selected = sources.includes(source.id);
             return (
               <ToggleGroupItem
                 key={source.id}
@@ -142,23 +174,72 @@ export function SessionList({
                     : (source.error ?? "No local history found")
                 }
                 className={cn(
-                  "h-8 min-w-0 justify-center gap-1 rounded-md border border-border/70 px-1",
-                  sources.length === 0 || sources.includes(source.id)
-                    ? "bg-background"
-                    : "opacity-50",
+                  "h-8 min-w-0 justify-center gap-1 rounded-md border px-1 text-muted-foreground",
+                  selected
+                    ? "border-foreground/40 bg-accent text-foreground"
+                    : "border-border/70 hover:text-foreground",
+                  sources.length > 0 && !selected && "opacity-60",
                 )}
               >
-                <SourceIcon
-                  source={source.id}
-                  className={cn("h-4 w-4", style.text)}
-                />
-                <span className="text-[10px] tabular-nums text-muted-foreground">
+                <SourceIcon source={source.id} className="h-4 w-4" />
+                <span className="text-[10px] tabular-nums">
                   {source.session_count}
                 </span>
               </ToggleGroupItem>
             );
           })}
         </ToggleGroup>
+        {devices && devices.length > 1 && (
+          <div
+            className="flex flex-wrap gap-1"
+            role="group"
+            aria-label="Filter by device"
+          >
+            {[
+              { name: "", label: "All devices" },
+              ...devices.map((d) => ({
+                name: d.name,
+                label: d.name,
+                status: d,
+              })),
+            ].map((option) => {
+              const status = "status" in option ? option.status : null;
+              return (
+                <button
+                  key={option.name || "all"}
+                  type="button"
+                  onClick={() => setDevice(option.name)}
+                  aria-pressed={device === option.name}
+                  title={
+                    status
+                      ? status.local
+                        ? `This machine · ${status.session_count} chats`
+                        : status.online
+                          ? `${status.session_count} chats`
+                          : (status.error ?? "Offline")
+                      : "Chats from every machine"
+                  }
+                  className={cn(
+                    "inline-flex h-6 items-center gap-1 rounded-full border px-2 text-[11px] transition-colors",
+                    device === option.name
+                      ? "border-foreground/40 bg-accent text-foreground"
+                      : "border-border/70 text-muted-foreground hover:text-foreground",
+                  )}
+                >
+                  {status && (
+                    <span
+                      className={cn(
+                        "h-1.5 w-1.5 rounded-full",
+                        status.online ? "bg-add" : "bg-muted-foreground/50",
+                      )}
+                    />
+                  )}
+                  {option.label}
+                </button>
+              );
+            })}
+          </div>
+        )}
         <div className="flex h-9 items-center gap-2 rounded-md border border-input bg-background px-2.5 focus-within:border-ring">
           <Search size={14} className="shrink-0 text-muted-foreground" />
           <input
@@ -182,96 +263,115 @@ export function SessionList({
       </SidebarHeader>
 
       <SidebarContent>
-        {loading && <Empty>Loading chats…</Empty>}
+        {loading && <ListSkeleton />}
         {!loading && visible.length === 0 && (
           <Empty>No chats match your search.</Empty>
         )}
         <SidebarMenu>
-          {visible.map((session) => {
+          {visible.map((session, index) => {
             const active = activeId === session.id;
             const style = SOURCE_STYLE[session.source];
+            const stamp = session.updated_at ?? session.created_at;
+            const group = showGroups ? dateGroup(stamp) : null;
+            const previous = visible[index - 1];
+            const header =
+              group &&
+              (index === 0 ||
+                group !==
+                  dateGroup(previous.updated_at ?? previous.created_at));
             return (
               <SidebarMenuItem key={session.id}>
+                {header && (
+                  <div className="px-2 pb-1 pt-3 text-[10.5px] font-semibold uppercase tracking-wider text-muted-foreground/70 first:pt-1">
+                    {group}
+                  </div>
+                )}
                 <SidebarMenuButton
                   isActive={active}
                   onClick={() => onOpen(session)}
                   onDoubleClick={() => onPin(session)}
-                  title={`${session.title}\n${session.models.join(", ")}\n${formatTokens(session.usage.output_tokens)} tokens generated\n${session.cwd}`}
+                  title={`${session.title}\n${style.label}${session.models.length ? ` · ${session.models.join(", ")}` : ""}\n${formatTokens(session.usage.output_tokens)} tokens generated\n${session.cwd}\n${formatDateTime(stamp)}`}
                   className={cn(
-                    "pl-4",
-                    active ? style.active : "hover:bg-sidebar-accent",
+                    "px-2.5 py-2",
+                    active
+                      ? "border-border bg-sidebar-accent"
+                      : "hover:bg-sidebar-accent/60",
                   )}
                 >
-                  <span
-                    className={cn(
-                      "absolute left-0 rounded-r-full",
-                      style.rail,
-                      active ? "inset-y-0 w-1.5" : "inset-y-2 w-1",
-                    )}
-                  />
-                  <div className="flex items-start gap-2">
-                    <span className="line-clamp-2 min-w-0 flex-1 pr-3 text-[13px] font-medium leading-[1.45] text-foreground">
+                  <div className="flex min-w-0 items-center gap-2">
+                    <SourceIcon
+                      source={session.source}
+                      className={cn(
+                        "h-3.5 w-3.5 shrink-0",
+                        active ? "text-foreground" : "text-muted-foreground",
+                      )}
+                    />
+                    <span className="min-w-0 flex-1 truncate text-[13px] font-medium leading-5 text-foreground">
                       {session.title || "Untitled chat"}
                     </span>
-                    {open.has(session.id) && !active && (
-                      <span
-                        className="absolute right-3 top-4 h-1.5 w-1.5 rounded-full bg-muted-foreground"
-                        title="Open in a tab"
-                      />
+                    {session.run_status === "running" ? (
+                      <RunStatus session={session} compact />
+                    ) : (
+                      <span className="shrink-0 text-[11px] tabular-nums text-muted-foreground">
+                        {formatShortRelative(stamp)}
+                      </span>
                     )}
                   </div>
-                  <div className="mt-2 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-muted-foreground">
-                    <span
-                      className={cn(
-                        "inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-semibold",
-                        style.background,
-                        style.text,
-                      )}
-                    >
-                      <SourceIcon source={session.source} className="h-3 w-3" />
-                      {style.label}
+                  <div className="mt-0.5 flex min-w-0 items-center gap-1.5 pl-[22px] text-[11px] leading-4 text-muted-foreground">
+                    {session.is_subagent && (
+                      <span className="shrink-0 font-medium text-foreground/80">
+                        Agent
+                      </span>
+                    )}
+                    {session.device && (
+                      <span
+                        className="inline-flex shrink-0 items-center gap-0.5"
+                        title={`Recorded on ${session.device}`}
+                      >
+                        <Laptop size={11} />
+                        {session.device} ·
+                      </span>
+                    )}
+                    {session.is_approval_review && (
+                      <span className="inline-flex shrink-0 items-center gap-0.5">
+                        <ShieldCheck size={11} />
+                        Review
+                      </span>
+                    )}
+                    {session.is_archived && (
+                      <span className="shrink-0 rounded bg-muted px-1 text-[10px]">
+                        Archived
+                      </span>
+                    )}
+                    <span className="min-w-0 truncate" title={session.cwd}>
+                      {session.project?.name || style.label}
                     </span>
-                    <RunStatus session={session} compact />
-                    <span
-                      className="shrink-0 tabular-nums"
-                      title={formatDateTime(
-                        session.updated_at ?? session.created_at,
-                      )}
-                    >
-                      {formatRelative(session.updated_at ?? session.created_at)}
-                    </span>
+                    {session.user_message_count > 0 && (
+                      <span className="shrink-0 tabular-nums text-muted-foreground/70">
+                        · {session.user_message_count}
+                        {session.counts_exact ? "" : "+"} prompt
+                        {session.user_message_count === 1 ? "" : "s"}
+                      </span>
+                    )}
                     {session.subagent_count > 0 && (
                       <span
-                        className="ml-auto flex shrink-0 items-center gap-1 text-agent"
+                        className="ml-auto flex shrink-0 items-center gap-0.5"
                         title={`${session.subagent_count} agent runs`}
                       >
                         <GitBranch size={11} />
                         {session.subagent_count}
                       </span>
                     )}
+                    {open.has(session.id) && !active && (
+                      <span
+                        className={cn(
+                          "h-1.5 w-1.5 shrink-0 rounded-full bg-muted-foreground/70",
+                          session.subagent_count > 0 ? "" : "ml-auto",
+                        )}
+                        title="Open in a tab"
+                      />
+                    )}
                   </div>
-                  {(session.project?.name ||
-                    session.is_archived ||
-                    session.is_subagent ||
-                    session.is_approval_review) && (
-                    <div className="mt-1 flex items-center gap-2 text-[11px] text-muted-foreground/80">
-                      {session.is_archived && <span>Archived</span>}
-                      {session.is_subagent && (
-                        <span className="text-agent">Agent run</span>
-                      )}
-                      {session.is_approval_review && (
-                        <span className="inline-flex items-center gap-1">
-                          <ShieldCheck size={11} />
-                          Approval review
-                        </span>
-                      )}
-                      {session.project?.name && (
-                        <span className="truncate" title={session.cwd}>
-                          {session.project.name}
-                        </span>
-                      )}
-                    </div>
-                  )}
                 </SidebarMenuButton>
               </SidebarMenuItem>
             );
@@ -296,5 +396,24 @@ export function SessionList({
 function Empty({ children }: { children: ReactNode }) {
   return (
     <div className="p-4 text-[13px] text-muted-foreground">{children}</div>
+  );
+}
+
+function ListSkeleton() {
+  return (
+    <div className="space-y-1 p-2" aria-busy="true" aria-label="Loading chats">
+      {Array.from({ length: 10 }, (_, index) => (
+        <div key={index} className="space-y-1.5 rounded-lg px-3 py-2.5">
+          <div className="flex items-center gap-2">
+            <div className="h-3.5 w-3.5 animate-pulse rounded-full bg-muted" />
+            <div
+              className="h-3 animate-pulse rounded bg-muted"
+              style={{ width: `${55 + ((index * 17) % 35)}%` }}
+            />
+          </div>
+          <div className="ml-[22px] h-2.5 w-1/3 animate-pulse rounded bg-muted/70" />
+        </div>
+      ))}
+    </div>
   );
 }

@@ -7,6 +7,7 @@ import shlex
 from collections import OrderedDict
 from collections.abc import Iterable
 from datetime import UTC, datetime, timedelta
+from functools import partial
 from pathlib import Path
 from threading import RLock
 from typing import Any
@@ -26,6 +27,14 @@ from ccsweb.models import (
     Usage,
 )
 from ccsweb.sources.base import SourceAdapter
+from ccsweb.sources.codex_history import SEPARATOR as HISTORY_SEPARATOR
+from ccsweb.sources.codex_history import (
+    build_messages,
+    db_stamp,
+    history_db,
+    read_items,
+    read_overview,
+)
 from ccsweb.sources.codex_index import (
     is_approval_review,
     read_meta,
@@ -34,6 +43,7 @@ from ccsweb.sources.codex_index import (
     read_tail,
     subagent_parent,
 )
+from ccsweb.sources.codex_scans import ScanCache
 from ccsweb.sources.opencode_parts import _CAPTION_RE
 from ccsweb.sources.trim import trim_tool_output
 from ccsweb.util.jsonio import iter_jsonl
@@ -47,26 +57,31 @@ class CodexAdapter(SourceAdapter):
     source_id = "codex"
     display_name = "Codex"
 
-    def __init__(self, root: Path | None = None) -> None:
+    def __init__(self, root: Path | None = None, scan_cache: Path | None = None) -> None:
+        """``scan_cache`` enables the background worker that makes counts exact."""
         super().__init__(root)
         self._lock = RLock()
         self._heads: dict[Path, tuple[tuple[int, int], dict]] = {}
         self._tails: dict[Path, tuple[tuple[int, int], SessionSummary]] = {}
-        self._fallback: dict[Path, tuple[tuple[int, int], SessionSummary]] = {}
-        self._details: OrderedDict[Path, tuple[tuple[int, int], SessionDetail]] = OrderedDict()
+        self._scans = ScanCache(scan_cache)
+        self._details: OrderedDict[Path, tuple[tuple, SessionDetail]] = OrderedDict()
+        self._history_overview: tuple[tuple, dict] | None = None
 
     @staticmethod
     def default_root() -> Path:
         return Path.home() / ".codex"
 
     def is_available(self) -> bool:
-        return any((self.root / d).is_dir() for d in ("sessions", "archived_sessions"))
+        return any(
+            (self.root / d).is_dir() for d in ("sessions", "archived_sessions")
+        ) or history_db(self.root) is not None
 
     def _rollouts(self) -> list[Path]:
         return [
             p
             for d in ("sessions", "archived_sessions")
-            for p in (self.root / d).rglob("rollout-*.jsonl")
+            for pattern in ("rollout-*.jsonl", "rollout-*.jsonl.zst")
+            for p in (self.root / d).rglob(pattern)
         ]
 
     def _index(self) -> dict[str, SessionSummary]:
@@ -96,65 +111,60 @@ class CodexAdapter(SourceAdapter):
         live = set(paths)
         self._heads = {p: v for p, v in self._heads.items() if p in live}
         self._tails = {p: v for p, v in self._tails.items() if p in live}
-        self._fallback = {p: v for p, v in self._fallback.items() if p in live}
-        self._details = OrderedDict((p, v) for p, v in self._details.items() if p in live)
+        self._details = OrderedDict(
+            (p, v) for p, v in self._details.items() if p in live or HISTORY_SEPARATOR in str(p)
+        )
+        overview = self._overview()
         summaries = {}
+        live_keys = set()
         for native_id, (path, meta, stamp) in chosen.items():
             row = rows.get(native_id, {})
+            key = str(path)
+            live_keys.add(key)
+            exact = self._scans.get(key, stamp)
             cached = self._details.get(path)
-            if cached and cached[0] == stamp:
+            if exact is not None:
+                summary = exact
+            elif cached and cached[0] == stamp:
                 summary = SessionSummary.model_validate(cached[1].model_dump())
-            elif not row:
-                # CLI-only installs have no native index; reuse unchanged scans.
-                cached_summary = self._fallback.get(path)
-                if cached_summary and cached_summary[0] == stamp:
-                    summary = cached_summary[1].model_copy(deep=True)
-                else:
-                    summary = SessionSummary.model_validate(
-                        self._read_detail(path, native_id, stamp).model_dump()
-                    )
-                    self._fallback[path] = stamp, summary.model_copy(deep=True)
+            elif not row and path.suffix != ".zst":
+                # CLI-only installs have no native index to list from; read it now.
+                summary = self._full_summary(path, native_id)
+                summary.counts_exact = True
+                self._scans.put(key, stamp, summary)
             else:
-                cached_tail = self._tails.get(path)
-                if cached_tail and cached_tail[0] == stamp:
-                    summary = cached_tail[1].model_copy(deep=True)
+                if path.suffix == ".zst":
+                    # Compressed rollouts cannot be tail-read; list from the index.
+                    summary = _summary(native_id, path, meta, [])
+                    info = overview.get(native_id)
+                    if info:
+                        summary.message_count = info.items
+                        summary.user_message_count = info.user_items
+                        if info.last_ms:
+                            summary.updated_at = parse_epoch_ms(info.last_ms)
                 else:
-                    summary = _summary(native_id, path, meta, read_tail(path))
-                    self._tails[path] = stamp, summary.model_copy(deep=True)
+                    cached_tail = self._tails.get(path)
+                    if cached_tail and cached_tail[0] == stamp:
+                        summary = cached_tail[1].model_copy(deep=True)
+                    else:
+                        summary = _summary(native_id, path, meta, read_tail(path))
+                        self._tails[path] = stamp, summary.model_copy(deep=True)
                 summary.counts_exact = False
-            child, parent = subagent_parent(meta, row)
-            cwd = str(row.get("cwd") or meta.get("cwd") or "")
-            summary.cwd, summary.project = cwd, _project(cwd, native_id)
-            summary.title = str(
-                row.get("name") or names.get(native_id) or row.get("title") or summary.title
-            ).strip()
-            summary.created_at = _row_time(row, "created_at") or summary.created_at
-            recency = _row_time(row, "recency_at")
-            summary.updated_at = (
-                max(filter(None, (recency, summary.updated_at)), default=None)
-                if recency
-                else (_row_time(row, "updated_at") or summary.updated_at)
+                self._scans.request(
+                    key,
+                    stamp,
+                    lambda path=path, native_id=native_id: self._full_summary(path, native_id),
+                    priority=stamp[0],
+                )
+            summaries[native_id] = self._finish(
+                native_id, summary, meta, row, names, "archived_sessions" in path.parts, parents
             )
-            summary.is_approval_review = is_approval_review(meta, row)
-            summary.is_subagent = child and not summary.is_approval_review
-            summary.parent_session_id = parents.get(native_id) or parent
-            summary.is_archived = bool(row.get("archived")) or "archived_sessions" in path.parts
-            if summary.is_archived:
-                summary.run_status = "idle"
-            elif summary.run_status == "running":
-                # Rollouts cannot prove a crashed/closed app is still running forever.
-                now = datetime.now(UTC).replace(tzinfo=None)
-                if not summary.status_updated_at or not (
-                    -timedelta(seconds=30)
-                    <= now - summary.status_updated_at
-                    <= timedelta(minutes=10)
-                ):
-                    summary.run_status = "unknown"
-            # Real forks remain independent visible conversations.
-            summary.fork_of = meta.get("forked_from_id")
-            if row.get("model") and row["model"] not in summary.models:
-                summary.models.append(row["model"])
-            summaries[native_id] = summary
+        history = self._history_summaries(rows, set(summaries), overview)
+        live_keys.update(s.source_path for s in history.values())
+        self._scans.prune(live_keys)
+        for native_id, summary in history.items():
+            row = rows.get(native_id, {})
+            summaries[native_id] = self._finish(native_id, summary, {}, row, names, False, parents)
         for summary in summaries.values():
             summary.subagent_count = sum(
                 s.is_subagent and s.parent_session_id == summary.id for s in summaries.values()
@@ -165,30 +175,141 @@ class CodexAdapter(SourceAdapter):
             )
         return summaries
 
+    def _finish(
+        self, native_id: str, summary: SessionSummary, meta: dict, row: dict, names: dict,
+        archived_path: bool, parents: dict,
+    ) -> SessionSummary:
+        child, parent = subagent_parent(meta, row)
+        # Desktop records extended-length paths (\\?\C:\...); show the ordinary form.
+        cwd = str(row.get("cwd") or meta.get("cwd") or "").removeprefix("\\\\?\\")
+        summary.cwd, summary.project = cwd, _project(cwd, native_id)
+        summary.title = str(
+            row.get("name") or names.get(native_id) or row.get("title") or summary.title
+        ).strip()
+        summary.created_at = _row_time(row, "created_at") or summary.created_at
+        recency = _row_time(row, "recency_at")
+        summary.updated_at = (
+            max(filter(None, (recency, summary.updated_at)), default=None)
+            if recency
+            else (_row_time(row, "updated_at") or summary.updated_at)
+        )
+        summary.is_approval_review = is_approval_review(meta, row)
+        summary.is_subagent = child and not summary.is_approval_review
+        summary.parent_session_id = parents.get(native_id) or parent
+        summary.is_archived = bool(row.get("archived")) or archived_path
+        if summary.is_archived:
+            summary.run_status = "idle"
+        elif summary.run_status == "running":
+            # Rollouts cannot prove a crashed/closed app is still running forever.
+            now = datetime.now(UTC).replace(tzinfo=None)
+            if not summary.status_updated_at or not (
+                -timedelta(seconds=30)
+                <= now - summary.status_updated_at
+                <= timedelta(minutes=10)
+            ):
+                summary.run_status = "unknown"
+        # Real forks remain independent visible conversations.
+        summary.fork_of = meta.get("forked_from_id")
+        if row.get("model") and row["model"] not in summary.models:
+            summary.models.append(row["model"])
+        return summary
+
+    def _overview(self) -> dict:
+        db = history_db(self.root)
+        if db is None:
+            self._history_overview = None
+            return {}
+        stamp = db_stamp(db)
+        if self._history_overview is None or self._history_overview[0] != stamp:
+            self._history_overview = stamp, read_overview(db)
+        return self._history_overview[1]
+
+    def _history_summaries(
+        self, rows: dict, known: set[str], overview: dict
+    ) -> dict[str, SessionSummary]:
+        """Threads that exist only in Codex's SQLite history store."""
+        db = history_db(self.root)
+        if db is None:
+            return {}
+        result = {}
+        now = datetime.now(UTC).replace(tzinfo=None)
+        for native_id, info in overview.items():
+            if native_id in known:
+                continue
+            row = rows.get(native_id, {})
+            last = parse_epoch_ms(info.last_ms) if info.last_ms else None
+            status = "idle"
+            if info.last_turn_status == "inProgress":
+                fresh = last and now - last <= timedelta(minutes=10)
+                status = "running" if fresh else "unknown"
+            model = row.get("model")
+            summary = SessionSummary(
+                id=native_id,
+                source="codex",
+                title=str(row.get("name") or row.get("title") or "").strip() or "Untitled chat",
+                created_at=parse_epoch_ms(info.first_ms) if info.first_ms else None,
+                updated_at=last,
+                counts_exact=False,
+                run_status=status,
+                status_updated_at=last,
+                message_count=info.items,
+                user_message_count=info.user_items,
+                models=[model] if model else [],
+                providers=[row["model_provider"]] if row.get("model_provider") else [],
+                source_path=f"{db}{HISTORY_SEPARATOR}{native_id}",
+            )
+            stamp = (info.items, info.last_ms)
+            exact = self._scans.get(summary.source_path, stamp)
+            if exact is not None:
+                summary.message_count = exact.message_count
+                summary.user_message_count = exact.user_message_count
+                summary.counts_exact = True
+            else:
+                self._scans.request(
+                    summary.source_path,
+                    stamp,
+                    partial(_history_counts, db, native_id, summary.model_copy()),
+                    priority=(info.last_ms or 0) * 1_000_000,
+                )
+            result[native_id] = summary
+        return result
+
+    def _history_detail(self, summary: SessionSummary) -> SessionDetail:
+        db_path, _, thread_id = summary.source_path.partition(HISTORY_SEPARATOR)
+        db = Path(db_path)
+        key = Path(summary.source_path)
+        stamp = (summary.message_count, str(summary.updated_at))
+        cached = self._details.get(key)
+        if cached and cached[0] == stamp:
+            self._details.move_to_end(key)
+            return cached[1]
+        messages = build_messages(read_items(db, thread_id), thread_id)
+        detail = SessionDetail(
+            **{**summary.model_dump(), "counts_exact": True},
+            messages=messages,
+        )
+        detail.message_count = len(messages)
+        detail.user_message_count = sum(m.role == "user" for m in messages)
+        self._details[key] = stamp, detail
+        while len(self._details) > 8:
+            self._details.popitem(last=False)
+        return detail
+
     def list_sessions(self) -> list[SessionSummary]:
         with self._lock:
             return list(self._index().values())
+
+    def _full_summary(self, path: Path, native_id: str) -> SessionSummary:
+        return SessionSummary.model_validate(_build_detail(path, native_id).model_dump())
 
     def _read_detail(self, path: Path, native_id: str, stamp: tuple[int, int]) -> SessionDetail:
         cached = self._details.get(path)
         if cached and cached[0] == stamp:
             self._details.move_to_end(path)
             return cached[1]
-        records = list(iter_jsonl(path))
-        meta = next(
-            (r.get("payload") or {} for r in records if r.get("type") == "session_meta"), {}
-        )
-        messages = list(_build_messages(records))
-        summary = _summary(native_id, path, meta, records)
-        summary.title = _first_prompt(messages) or summary.title
-        summary.message_count = len(messages)
-        summary.user_message_count = sum(m.role == "user" for m in messages)
-        summary.models = sorted(set(summary.models) | {m.model for m in messages if m.model})
-        if not summary.usage.total_tokens:
-            for message in messages:
-                if message.usage:
-                    summary.usage = summary.usage + message.usage
-        detail = SessionDetail(**summary.model_dump(), messages=messages)
+        detail = _build_detail(path, native_id)
+        # An opened chat is fully read anyway; remember its exact counts.
+        self._scans.put(str(path), stamp, SessionSummary.model_validate(detail.model_dump()))
         if stamp[1] <= 16 * 1024 * 1024:
             self._details[path] = stamp, detail
             self._details.move_to_end(path)
@@ -203,10 +324,13 @@ class CodexAdapter(SourceAdapter):
             if summary is None:
                 return None
             path = Path(summary.source_path)
-            try:
-                detail = self._read_detail(path, session_id, _stamp(path)).model_copy(deep=True)
-            except OSError:
-                return None
+            if HISTORY_SEPARATOR in summary.source_path:
+                detail = self._history_detail(summary).model_copy(deep=True)
+            else:
+                try:
+                    detail = self._read_detail(path, session_id, _stamp(path)).model_copy(deep=True)
+                except OSError:
+                    return None
             for field in (
                 "title",
                 "created_at",
@@ -233,6 +357,29 @@ class CodexAdapter(SourceAdapter):
                 if s.is_approval_review and s.parent_session_id == session_id
             ]
             return detail
+
+
+def _build_detail(path: Path, native_id: str) -> SessionDetail:
+    records = list(iter_jsonl(path))
+    meta = next((r.get("payload") or {} for r in records if r.get("type") == "session_meta"), {})
+    messages = list(_build_messages(records))
+    summary = _summary(native_id, path, meta, records)
+    summary.title = _first_prompt(messages) or summary.title
+    summary.message_count = len(messages)
+    summary.user_message_count = sum(m.role == "user" for m in messages)
+    summary.models = sorted(set(summary.models) | {m.model for m in messages if m.model})
+    if not summary.usage.total_tokens:
+        for message in messages:
+            if message.usage:
+                summary.usage = summary.usage + message.usage
+    return SessionDetail(**summary.model_dump(), messages=messages)
+
+
+def _history_counts(db: Path, thread_id: str, base: SessionSummary) -> SessionSummary:
+    messages = build_messages(read_items(db, thread_id), thread_id)
+    base.message_count = len(messages)
+    base.user_message_count = sum(m.role == "user" for m in messages)
+    return base
 
 
 def _stamp(path: Path) -> tuple[int, int]:

@@ -18,7 +18,7 @@ from fastapi.responses import PlainTextResponse
 from pydantic import BaseModel
 
 from ccsweb.archive import Archive, ArchiveResult
-from ccsweb.config import get_settings
+from ccsweb.config import device_name, get_settings
 from ccsweb.export.markdown import session_to_markdown
 from ccsweb.lazy import elide_session, locate_block
 from ccsweb.models import Block, SessionDetail, SessionSummary, Usage
@@ -29,7 +29,9 @@ from ccsweb.search import SearchHit, search_sessions
 router = APIRouter(prefix="/api")
 
 _registry = Registry.from_settings()
-_costs = CostService(_registry)
+_costs = CostService(
+    _registry, cache_path=get_settings().archive_root.parent / "cost-cache.json"
+)
 _archive = Archive(get_settings().archive_root)
 
 
@@ -83,15 +85,42 @@ def list_sessions(
     source: list[str] | None = Query(default=None),
     include_subagents: bool = Query(default=False),
     include_approval_reviews: bool = Query(default=False),
-    limit: int = Query(default=200, ge=1, le=2000),
+    include_forks: bool = Query(default=False),
+    limit: int = Query(default=200, ge=1, le=5000),
     offset: int = Query(default=0, ge=0),
+    with_costs: bool = Query(default=False),
+    local_only: bool = Query(default=False),
 ) -> list[SessionSummary]:
+    """``local_only`` and ``with_costs`` serve another machine merging this one."""
     sessions = _registry.list_sessions(
         sources=source,
         include_subagents=include_subagents,
         include_approval_reviews=include_approval_reviews,
-    )
-    return sessions[offset : offset + limit]
+        include_forks=include_forks,
+        include_peers=not local_only,
+    )[offset : offset + limit]
+    if with_costs:
+        for session in sessions:
+            if session.device is None:
+                session.cost_estimate = _costs.session(session)
+    return sessions
+
+
+class DeviceOut(BaseModel):
+    name: str
+    url: str | None = None
+    local: bool = False
+    online: bool = True
+    session_count: int = 0
+    last_seen: str | None = None
+    error: str | None = None
+
+
+@router.get("/devices", response_model=list[DeviceOut])
+def list_devices() -> list[DeviceOut]:
+    local = DeviceOut(name=device_name(), local=True)
+    local.session_count = len(_registry.list_sessions(include_peers=False))
+    return [local, *(DeviceOut(**vars(peer.status())) for peer in _registry.peers)]
 
 
 @router.get("/sessions/{session_id:path}/blocks/{ref}", response_model=Block)

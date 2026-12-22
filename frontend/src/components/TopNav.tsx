@@ -43,26 +43,26 @@ export function TopNav(props: NavProps) {
           C
         </span>
         <span className="whitespace-nowrap text-[13px] font-semibold tracking-tight sm:text-sm">
-          Chat Storer
+          CCS
         </span>
       </div>
       <div className="ml-auto flex min-w-0 items-center gap-1 sm:gap-2">
         {stats && (
           <Tooltip>
             <TooltipTrigger asChild>
-              <div className="hidden cursor-default items-center gap-3 pr-2 text-xs text-muted-foreground min-[540px]:flex">
+              <div className="hidden cursor-default items-center gap-3 pr-2 text-xs text-muted-foreground min-[702px]:flex">
                 <Stat
                   label="Chats"
                   value={stats.session_count.toLocaleString()}
                 />
-                <span className="hidden min-[900px]:inline">
+                <span className="hidden min-[1170px]:inline">
                   <Stat
                     label="Output"
                     value={formatTokens(stats.output_tokens)}
                   />
                 </span>
                 {stats.total_cost_usd > 0 && (
-                  <span className="hidden min-[1100px]:inline">
+                  <span className="hidden min-[1430px]:inline">
                     <Stat
                       label="Recorded"
                       value={`$${stats.total_cost_usd.toFixed(2)}`}
@@ -97,11 +97,11 @@ export function TopNav(props: NavProps) {
           </Tooltip>
         )}
         <span
-          className="hidden items-center gap-1 text-xs tabular-nums text-muted-foreground min-[1000px]:flex"
+          className="hidden items-center gap-1 text-xs tabular-nums text-muted-foreground min-[1300px]:flex"
           title={
             stats?.message_count_is_complete
               ? "Messages"
-              : "Messages counted so far; full Codex counts load when chats are opened"
+              : "Still counting older Codex chats in the background"
           }
         >
           <MessagesSquare size={13} />

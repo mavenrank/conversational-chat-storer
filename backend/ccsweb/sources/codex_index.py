@@ -107,6 +107,9 @@ def read_meta(path: Path) -> dict[str, Any]:
 
 def read_tail(path: Path, size: int = 262_144) -> list[dict[str, Any]]:
     """Bounded read for the latest timestamp, model, and cumulative usage."""
+    if path.suffix == ".zst":
+        # Compressed rollouts cannot seek; they are finished threads, read once.
+        return list(iter_jsonl(path))[-400:]
     try:
         with path.open("rb") as handle:
             handle.seek(0, 2)

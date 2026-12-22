@@ -131,6 +131,8 @@ export interface SessionSummary {
   fork_of: string | null;
   fork_count: number;
   source_path: string;
+  /** Machine that recorded the chat; null means this one. */
+  device: string | null;
 }
 
 export interface CostEstimate {
@@ -216,4 +218,14 @@ export interface ArchiveResult {
   unchanged: number;
   failed: number;
   errors: string[];
+}
+
+export interface DeviceStatus {
+  name: string;
+  url: string | null;
+  local: boolean;
+  online: boolean;
+  session_count: number;
+  last_seen: string | null;
+  error: string | null;
 }

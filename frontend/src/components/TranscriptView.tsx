@@ -2,12 +2,15 @@ import { useState, type ReactNode } from "react";
 import {
   ArrowUp,
   ChevronRight,
+  FileQuestion,
+  RotateCw,
   Download,
   GitBranch,
+  Laptop,
   ShieldCheck,
 } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
-import { api } from "@/lib/api";
+import { api, isNotFound } from "@/lib/api";
 import type { SessionSummary } from "@/lib/types";
 import { SOURCE_STYLE } from "@/lib/sources";
 import { formatCost, formatDateTime, formatTokens } from "@/lib/format";
@@ -23,8 +26,11 @@ export function TranscriptView({
   onOpenSubagent,
   compact = false,
   showApprovalReviews = false,
+  onClose,
 }: {
   sessionId: string | null;
+  /** Offered when the chat no longer exists, e.g. a tab restored after the source deleted it. */
+  onClose?: () => void;
   onOpenSubagent?: (
     id: string,
     title: string,
@@ -33,12 +39,15 @@ export function TranscriptView({
   compact?: boolean;
   showApprovalReviews?: boolean;
 }) {
-  const { data, isLoading, error } = useQuery({
+  const { data, isLoading, error, refetch, isFetching } = useQuery({
     queryKey: ["session", sessionId],
     queryFn: () => api.session(sessionId!),
     enabled: Boolean(sessionId),
     staleTime: 5000,
-    refetchInterval: 10_000,
+    // A missing chat will not reappear by polling; other failures retry briefly.
+    retry: (count, failure) => !isNotFound(failure) && count < 2,
+    refetchInterval: (query) =>
+      isNotFound(query.state.error) ? false : 10_000,
   });
   if (!sessionId)
     return (
@@ -53,9 +62,53 @@ export function TranscriptView({
         </div>
       </Notice>
     );
-  if (isLoading) return <Notice>Loading transcript…</Notice>;
+  if (isLoading) return <TranscriptSkeleton />;
+  if (isNotFound(error))
+    return (
+      <Notice>
+        <div className="flex max-w-sm flex-col items-center gap-3 text-center">
+          <FileQuestion size={28} className="text-muted-foreground/70" />
+          <div>
+            <p className="text-sm font-medium text-foreground">
+              This chat is no longer in your history
+            </p>
+            <p className="mt-1.5 text-[13px] leading-relaxed">
+              Its source tool removed or moved the transcript since this tab was
+              opened.
+            </p>
+          </div>
+          {onClose && (
+            <button
+              type="button"
+              onClick={onClose}
+              className="rounded-md border border-border px-3 py-1.5 text-xs font-medium text-foreground hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              Close tab
+            </button>
+          )}
+        </div>
+      </Notice>
+    );
   if (error || !data)
-    return <Notice tone="error">Failed to load: {String(error)}</Notice>;
+    return (
+      <Notice>
+        <div className="flex max-w-sm flex-col items-center gap-3 text-center">
+          <p className="text-sm font-medium text-destructive">
+            Could not load this chat
+          </p>
+          <p className="break-all text-xs">{String(error ?? "No data")}</p>
+          <button
+            type="button"
+            onClick={() => refetch()}
+            disabled={isFetching}
+            className="inline-flex items-center gap-1.5 rounded-md border border-border px-3 py-1.5 text-xs font-medium text-foreground hover:bg-accent disabled:opacity-50"
+          >
+            <RotateCw size={12} className={isFetching ? "animate-spin" : ""} />
+            Try again
+          </button>
+        </div>
+      </Notice>
+    );
 
   const cost = formatCost(data.usage.cost_usd);
   const estimate = data.cost_estimate;
@@ -90,16 +143,19 @@ export function TranscriptView({
           )}
         </div>
         <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs text-muted-foreground">
-          <span
-            className={cn(
-              "inline-flex items-center gap-1.5 rounded-md px-2 py-1 font-medium",
-              source.background,
-              source.text,
-            )}
-          >
+          <span className="inline-flex items-center gap-1.5 rounded-md border border-border px-2 py-0.5 font-medium text-foreground">
             <SourceIcon source={data.source} className="h-3.5 w-3.5" />
             {source.label}
           </span>
+          {data.device && (
+            <span
+              className="inline-flex items-center gap-1"
+              title={`Recorded on ${data.device}`}
+            >
+              <Laptop size={12} />
+              {data.device}
+            </span>
+          )}
           <RunStatus session={data} />
           <Tooltip>
             <TooltipTrigger asChild>
@@ -222,21 +278,26 @@ export function TranscriptView({
           )}
       </header>
       <div className="transcript-messages min-h-0 min-w-0 flex-1 overflow-y-auto overflow-x-hidden">
-        {data.messages.map((message, index) => (
-          <MessageView
-            key={message.id || index}
-            message={message}
-            messageIndex={index}
-            sessionId={data.id}
-            continued={
-              index > 0 &&
-              data.messages[index - 1].role === message.role &&
-              message.role !== "user"
-            }
-            onOpenSubagent={onOpenSubagent}
-          />
-        ))}
-        {data.messages.length === 0 && <Notice>No renderable messages</Notice>}
+        {/* A readable measure: very wide panes made long replies hard to scan. */}
+        <div className="mx-auto w-full max-w-[960px] pb-10">
+          {data.messages.map((message, index) => (
+            <MessageView
+              key={message.id || index}
+              message={message}
+              messageIndex={index}
+              sessionId={data.id}
+              continued={
+                index > 0 &&
+                data.messages[index - 1].role === message.role &&
+                message.role !== "user"
+              }
+              onOpenSubagent={onOpenSubagent}
+            />
+          ))}
+          {data.messages.length === 0 && (
+            <Notice>No renderable messages</Notice>
+          )}
+        </div>
       </div>
     </section>
   );
@@ -309,6 +370,40 @@ function Notice({
       )}
     >
       {children}
+    </div>
+  );
+}
+
+function TranscriptSkeleton() {
+  return (
+    <div
+      className="flex h-full flex-col"
+      aria-busy="true"
+      aria-label="Loading chat"
+    >
+      <div className="space-y-2.5 border-b border-border px-4 py-3">
+        <div className="h-5 w-2/3 animate-pulse rounded bg-muted" />
+        <div className="flex gap-2">
+          <div className="h-5 w-16 animate-pulse rounded bg-muted" />
+          <div className="h-5 w-20 animate-pulse rounded bg-muted" />
+          <div className="h-5 w-14 animate-pulse rounded bg-muted" />
+        </div>
+      </div>
+      <div className="space-y-4 p-4">
+        {[0.9, 0.6, 0.75].map((width, index) => (
+          <div
+            key={index}
+            className="space-y-2 rounded-lg border border-border/60 p-3"
+          >
+            <div className="h-3 w-12 animate-pulse rounded bg-muted" />
+            <div
+              className="h-3 animate-pulse rounded bg-muted"
+              style={{ width: `${width * 100}%` }}
+            />
+            <div className="h-3 w-1/2 animate-pulse rounded bg-muted" />
+          </div>
+        ))}
+      </div>
     </div>
   );
 }

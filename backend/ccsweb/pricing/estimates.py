@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Iterable
 from datetime import UTC, datetime
 from functools import lru_cache
@@ -19,10 +20,38 @@ def rates() -> dict:
     return json.loads(Path(__file__).with_name("verified_rates.json").read_text(encoding="utf-8"))
 
 
+_DATE_SUFFIX = re.compile(r"-(?:20\d{6}|\d{4}-\d{2}-\d{2})$")
+_VERSION_DASH = re.compile(r"^(claude-[a-z]+-\d+)-(\d+)$")
+
+
+def resolve_model(model: str | None) -> str | None:
+    """Map a recorded model id onto a catalog key.
+
+    Tools record the same model several ways: ``claude-opus-5-5`` (API id),
+    ``claude-opus-5.5`` (display style), ``anthropic/claude-opus-5-5`` or with a
+    snapshot date. The catalog mixes both separators, so try each spelling.
+    """
+    if not model:
+        return None
+    book = rates()
+    models, aliases = book["models"], book["aliases"]
+    name = model.strip().lower().rsplit("/", 1)[-1]
+    name = _DATE_SUFFIX.sub("", name)
+    candidates = [model, name]
+    if match := _VERSION_DASH.match(name):
+        candidates.append(f"{match.group(1)}.{match.group(2)}")
+    candidates.append(re.sub(r"(\d)\.(\d)", r"\1-\2", name))
+    for candidate in candidates:
+        key = aliases.get(candidate, candidate)
+        if key in models:
+            return key
+    return None
+
+
 def price_request(model: str | None, provider: str | None, usage: Usage) -> float | None:
     book = rates()
-    key = book["aliases"].get(model, model)
-    rate = book["models"].get(key)
+    key = resolve_model(model)
+    rate = book["models"].get(key) if key else None
     if not rate or (provider and provider != rate["provider"]):
         return None
     amounts = (
@@ -145,3 +174,27 @@ def codex_record_requests(
                 previous = total
                 legacy.append((turn, model, provider, _usage(delta)))
     return [*modern, *((m, p, u) for t, m, p, u in legacy if t not in modern_turns)]
+
+
+def claude_requests(path: Path) -> Iterable[tuple[str | None, str | None, Usage]]:
+    """One usage tuple per API response, read straight from the transcript.
+
+    Building the whole rendered transcript just to price it was the slowest part
+    of a cost refresh; usage only needs the assistant records.
+    """
+    from ccsweb.sources.claude import _parse_usage
+
+    requests: dict[str, tuple[str | None, str | None, Usage]] = {}
+    for index, record in enumerate(iter_jsonl(path)):
+        if record.get("type") != "assistant":
+            continue
+        message = record.get("message")
+        if not isinstance(message, dict):
+            continue
+        usage = _parse_usage(message.get("usage"))
+        if usage is None:
+            continue
+        key = str(record.get("requestId") or message.get("id") or index)
+        requests[key] = (message.get("model"), "anthropic", usage)
+    return requests.values()
+

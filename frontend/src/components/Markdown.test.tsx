@@ -37,3 +37,15 @@ test("uneven Markdown rows keep the header's column boundaries", () => {
   assert.ok(rows[2].includes("Kept"));
   assert.ok(!rows[2].includes("Extra"));
 });
+
+test("transcript links never become script or local-file links", () => {
+  const html = renderToStaticMarkup(
+    <Markdown
+      text={"[x](javascript:alert(1)) [y](C:\\Users\\me\\a.txt) [z](https://example.com) tail"}
+    />,
+  );
+  assert.ok(!html.includes("href=\"javascript:"));
+  assert.ok(!html.includes('href="C:'));
+  assert.ok(html.includes('href="https://example.com/"'));
+  assert.equal(html.split("tail").length, 2);
+});

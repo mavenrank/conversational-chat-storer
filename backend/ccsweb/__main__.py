@@ -12,6 +12,20 @@ def main() -> None:
     parser.add_argument("--reload", action="store_true")
     args = parser.parse_args()
 
+    from ipaddress import ip_address
+
+    from ccsweb.config import access_token
+
+    try:
+        loopback = ip_address(args.host).is_loopback
+    except ValueError:
+        loopback = args.host == "localhost"
+    if not loopback and not access_token():
+        parser.error(
+            "refusing to serve chat history on a network address without a token: "
+            "set CCSWEB_TOKEN or write one to ~/.ccsweb/token"
+        )
+
     import uvicorn
 
     uvicorn.run(
