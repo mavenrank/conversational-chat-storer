@@ -116,3 +116,13 @@ def test_network_clients_need_the_token(monkeypatch):
     assert ok.status_code == 200
     local = TestClient(app, client=("127.0.0.1", 5000))
     assert local.get("/health").status_code == 200
+
+
+def test_allowed_tailnet_device_needs_no_token(monkeypatch):
+    from ccsweb.api.app import create_app
+
+    monkeypatch.delenv("CCSWEB_TOKEN", raising=False)
+    monkeypatch.setenv("CCSWEB_ALLOW_FROM", "100.104.186.2")
+    app = create_app()
+    assert TestClient(app, client=("100.104.186.2", 5000)).get("/health").status_code == 200
+    assert TestClient(app, client=("100.69.94.80", 5000)).get("/health").status_code == 401

@@ -11,7 +11,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from ccsweb.api.routes import router
-from ccsweb.config import access_token, get_settings
+from ccsweb.config import access_token, allowed_clients, get_settings
 
 
 def _loopback(host: str | None) -> bool:
@@ -47,9 +47,10 @@ def create_app() -> FastAPI:
 
     @app.middleware("http")
     async def require_token(request: Request, call_next):
-        # Chat history is private: anything not on this machine must prove the
-        # shared token, even inside the tailnet.
-        if not _loopback(request.client.host if request.client else None):
+        # Chat history is private: anything not on this machine must be an
+        # allowed tailnet device or present the shared token.
+        host = request.client.host if request.client else None
+        if not _loopback(host) and host not in allowed_clients():
             token = access_token()
             sent = request.headers.get("authorization", "").removeprefix("Bearer ").strip()
             if not token or not hmac.compare_digest(sent, token):

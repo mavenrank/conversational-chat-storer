@@ -59,6 +59,22 @@ def access_token() -> str:
         return ""
 
 
+def allowed_clients() -> set[str]:
+    """Addresses trusted without a token: ``CCSWEB_ALLOW_FROM`` or ``~/.ccsweb/allow``.
+
+    Meant for Tailscale addresses. WireGuard binds a tailnet IP to one device's
+    key, so another machine cannot pretend to be an allowed one, and no shared
+    secret has to be copied between machines.
+    """
+    raw = os.environ.get(f"{_ENV_PREFIX}ALLOW_FROM")
+    if raw is None:
+        try:
+            raw = (Path.home() / ".ccsweb" / "allow").read_text(encoding="utf-8")
+        except OSError:
+            raw = ""
+    return {part.strip() for part in raw.replace(",", " ").split() if part.strip()}
+
+
 def _path_from_env(name: str, default: Path) -> Path:
     raw = os.environ.get(f"{_ENV_PREFIX}{name}")
     return Path(raw).expanduser() if raw else default

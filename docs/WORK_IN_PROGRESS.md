@@ -40,9 +40,10 @@
   `ccsweb` on their Tailscale address. Configure `~/.ccsweb/peers.json`
   (`name`, `url`, `token`, optional `poll_seconds`). Remote ids are
   `@<device>/<source>:<id>`, rows show the device, and costs come from the
-  machine that holds the files. Any non-loopback request needs the shared token
-  (`CCSWEB_TOKEN` or `~/.ccsweb/token`), and `ccsweb --host` refuses a network
-  address without one.
+  machine that holds the files. A non-loopback request must come from an
+  allowed Tailscale address (`CCSWEB_ALLOW_FROM` or `~/.ccsweb/allow`; WireGuard
+  ties each tailnet IP to one device) or carry `CCSWEB_TOKEN`. `ccsweb --host`
+  refuses a network address with neither.
 - **UI.** The app is drawn at 130% (CSS `zoom` on `<html>`; breakpoints are
   pre-multiplied, see `lib/uiScale.ts`). History rows and source filters are
   neutral instead of colored per lab. HTML documents in chats render as source

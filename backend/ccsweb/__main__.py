@@ -14,16 +14,17 @@ def main() -> None:
 
     from ipaddress import ip_address
 
-    from ccsweb.config import access_token
+    from ccsweb.config import access_token, allowed_clients
 
     try:
         loopback = ip_address(args.host).is_loopback
     except ValueError:
         loopback = args.host == "localhost"
-    if not loopback and not access_token():
+    if not loopback and not access_token() and not allowed_clients():
         parser.error(
-            "refusing to serve chat history on a network address without a token: "
-            "set CCSWEB_TOKEN or write one to ~/.ccsweb/token"
+            "refusing to serve chat history on a network address without access control: "
+            "list trusted Tailscale IPs in CCSWEB_ALLOW_FROM (or ~/.ccsweb/allow), "
+            "or set CCSWEB_TOKEN"
         )
 
     import uvicorn
