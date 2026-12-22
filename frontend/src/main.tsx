@@ -20,9 +20,10 @@ import "./index.css";
 const queryClient = new QueryClient({
   defaultOptions: {
     queries: {
-      // Running chats keep changing while the viewer is in the background.
-      refetchOnWindowFocus: true,
-      staleTime: 30_000,
+      // The server pushes every change (see lib/live.ts), so data stays fresh
+      // until an event says otherwise; nothing polls or refetches on focus.
+      staleTime: Infinity,
+      refetchOnWindowFocus: false,
       retry: 1,
     },
   },

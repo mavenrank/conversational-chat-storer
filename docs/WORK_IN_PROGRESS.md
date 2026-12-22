@@ -38,7 +38,7 @@
   pass took about 15 s; later starts reuse it.
 - **Other machines.** `peers.py` merges chat history from other machines running
   `ccsweb` on their Tailscale address. Configure `~/.ccsweb/peers.json`
-  (`name`, `url`, `token`, optional `poll_seconds`). Remote ids are
+  (`name`, `url`, optional `token` and `poll_seconds`). Remote ids are
   `@<device>/<source>:<id>`, rows show the device, and costs come from the
   machine that holds the files. A non-loopback request must come from an
   allowed Tailscale address (`CCSWEB_ALLOW_FROM` or `~/.ccsweb/allow`; WireGuard
@@ -49,6 +49,41 @@
   neutral instead of colored per lab. HTML documents in chats render as source
   by default; Preview uses a sandboxed iframe with a CSP that blocks scripts,
   forms and network requests. Markdown links allow only http(s) and mailto.
+
+### Live index instead of polling
+
+- **Index.** `ccsweb/index.py` keeps every chat's summary in
+  `~/.ccsweb/index.sqlite` (WAL), so a restart lists history instantly. The
+  indexer reads each source when its files change (`watchfiles`, with per-tool
+  `watch_paths`/`is_relevant` rules, at most every 2 s per source), sweeps every
+  60 s because "running" expires with time, and polls each peer on its own
+  `poll_seconds`. Requests only read the index; a source is read on the request
+  path only if the index has never seen it.
+- **Push.** `GET /api/events` is a server-sent event stream. Each `index` event
+  names the chats that changed (`changed: null` after a reconnect means
+  "refetch everything"). The browser merges events for 1.5 s, invalidates the
+  listing queries and only the transcripts named, and polls nothing.
+  `/api/sessions` and `/api/stats` are built once per index version, served as
+  bytes and revalidated with ETags (304).
+- **Frontend.** Query keys and options live in `lib/queries.ts`; `lib/live.ts`
+  turns events into TanStack Query invalidations. History rows and transcript
+  messages are memoized (structural sharing keeps unchanged objects), and
+  off-screen rows and message bodies use `content-visibility: auto`. JS
+  virtualization was not used because CSS `zoom` mixes zoomed and unzoomed
+  measurements.
+- **Pricing** reprices after index changes, at most once every 15 s, and a
+  request during a pass queues exactly one more. OpenCode chats are keyed by
+  their own figures instead of the shared database's file stamp, which changed
+  on every write and forced a full reprice.
+- **OpenCode** is opened `mode=ro` (falling back to `immutable=1`), so writes
+  still in the WAL, such as a chat in progress, are visible.
+- **Dead code removed:** the old pricing engine, catalog, YAML parser, sync and
+  model cache, and unused `badge`/`separator` UI components.
+- **Measured** (861 chats, three machines): listing 3–25 ms warm (was a full
+  rescan on a 10 s poll), 304 revalidation 3 ms, sidebar scroll layout about
+  1 ms per step. Use `localhost:5173` with Vite on its default host; binding
+  Vite to 127.0.0.1 makes `localhost` pay about 220 ms per connection falling
+  back from IPv6.
 
 ## October 2, 2026
 

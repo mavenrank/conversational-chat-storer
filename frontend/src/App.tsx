@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { api } from "@/lib/api";
+import { queries } from "@/lib/queries";
+import { useLiveIndex } from "@/lib/live";
 import { useTabs } from "@/hooks/useTabs";
 import { useStableSessionOrder } from "@/hooks/useStableSessionOrder";
 import { TopNav } from "@/components/TopNav";
@@ -79,17 +80,14 @@ function AppContent() {
     if (!showApprovalReviews && subagent?.isApprovalReview) setSubagent(null);
   }, [showApprovalReviews, subagent]);
 
-  const { data: sessions, isLoading } = useQuery({
-    queryKey: ["sessions", sources, includeSubagents, showApprovalReviews],
-    queryFn: () =>
-      api.sessions({
-        sources: sources.length ? sources : undefined,
-        includeSubagents,
-        includeApprovalReviews: showApprovalReviews,
-      }),
-    staleTime: 5000,
-    refetchInterval: 10_000,
-  });
+  useLiveIndex();
+  const { data: sessions, isLoading } = useQuery(
+    queries.sessions({
+      sources: sources.length ? sources : undefined,
+      includeSubagents,
+      includeApprovalReviews: showApprovalReviews,
+    }),
+  );
 
   const history = useStableSessionOrder(
     sessions,

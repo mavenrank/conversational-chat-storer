@@ -1,17 +1,18 @@
 """Chat history from the user's other machines.
 
-Each machine runs its own ``ccsweb`` API on its private (Tailscale) address,
-protected by a shared token. This machine merges their listings, so every
-transcript stays on the machine that recorded it and is read on demand.
+Each machine runs its own ``ccsweb`` API on its private (Tailscale) address and
+trusts this one by its tailnet address (or a shared token). This machine indexes
+their listings; every transcript stays on the machine that recorded it and is
+read on demand.
 
 Peers are configured in ``~/.ccsweb/peers.json``::
 
-    {"peers": [{"name": "friday-mba", "url": "http://friday-mba:8787", "token": "...",
-                "poll_seconds": 20}]}
+    {"peers": [{"name": "friday-mba", "url": "http://friday-mba:8787", "poll_seconds": 20}]}
 
 Remote sessions get ids of the form ``@<device>/<source>:<native-id>`` and a
 ``device`` label. A peer that is offline keeps its last listing (marked stale)
-so its chats do not vanish from the sidebar while a laptop sleeps.
+so its chats do not vanish from the sidebar while a laptop sleeps. Polling and
+persistence live in :mod:`ccsweb.index`.
 """
 
 from __future__ import annotations
@@ -26,7 +27,6 @@ from collections import OrderedDict
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
-from time import monotonic
 from typing import Any
 
 from ccsweb.models import SessionDetail, SessionSummary
@@ -73,14 +73,11 @@ class Peer:
     list_ttl_seconds: float = 20
     #: A cold listing on a slow machine can take a while; it runs off the hot path.
     timeout_seconds: float = 60
-    first_wait_seconds: float = 3
     _lock: threading.Lock = field(default_factory=threading.Lock, init=False, repr=False)
-    _listing: tuple[float, list[SessionSummary]] | None = field(default=None, init=False)
     _details: OrderedDict[str, tuple[str, SessionDetail]] = field(
         default_factory=OrderedDict, init=False
     )
     _status: PeerStatus | None = field(default=None, init=False)
-    _refresher: threading.Thread | None = field(default=None, init=False, repr=False)
 
     def __post_init__(self) -> None:
         self.url = self.url.rstrip("/")
@@ -98,28 +95,8 @@ class Peer:
 
     # Listing ----------------------------------------------------------------
 
-    def list_sessions(self) -> list[SessionSummary]:
-        """The latest listing, never waiting on the network for long.
-
-        A sleeping laptop must not stall the sidebar, so stale listings are
-        refreshed on a background thread. Only the very first request waits,
-        briefly, so a quick peer shows up on the first page load.
-        """
-        with self._lock:
-            fresh = self._listing and monotonic() - self._listing[0] < self.list_ttl_seconds
-            if not fresh and (self._refresher is None or not self._refresher.is_alive()):
-                self._refresher = threading.Thread(
-                    target=self.refresh, name=f"peer-{self.name}", daemon=True
-                )
-                self._refresher.start()
-            first = self._listing is None
-            refresher = self._refresher
-        if first and refresher is not None:
-            refresher.join(self.first_wait_seconds)
-        with self._lock:
-            return self._listing[1] if self._listing else []
-
-    def refresh(self) -> None:
+    def fetch(self) -> list[SessionSummary] | None:
+        """This machine's listing, or ``None`` when it cannot be reached."""
         try:
             raw = self._get(
                 "/api/sessions",
@@ -129,7 +106,7 @@ class Peer:
                     "include_forks": "true",
                     "with_costs": "true",
                     "local_only": "true",
-                    "limit": 5000,
+                    "limit": 5000,  # the most older peers accept
                 },
             )
             sessions = [self._localize(SessionSummary.model_validate(s)) for s in raw]
@@ -137,33 +114,27 @@ class Peer:
             with self._lock:
                 self._status.online = False
                 self._status.error = _describe(exc)
-                # Keep the last listing visible; retry after the TTL.
-                self._listing = monotonic(), self._listing[1] if self._listing else []
-            return
+            return None
         with self._lock:
-            self._listing = monotonic(), sessions
             self._status.online = True
             self._status.error = None
             self._status.session_count = sum(
                 not (s.is_subagent or s.is_approval_review or s.is_fork) for s in sessions
             )
             self._status.last_seen = datetime.now(UTC).isoformat()
+        return sessions
 
     def status(self) -> PeerStatus:
-        self.list_sessions()
         with self._lock:
             return PeerStatus(**vars(self._status))
 
     # Detail -----------------------------------------------------------------
 
-    def get_session(self, remote_id: str) -> SessionDetail | None:
+    def get_session(self, remote_id: str, version: str = "") -> SessionDetail | None:
         """Full transcript by the peer's own global id (``source:native``)."""
-        known = {s.id: s for s in self.list_sessions()}
-        summary = known.get(peer_id(self.name, remote_id))
-        version = str(summary.updated_at) if summary else ""
         with self._lock:
             cached = self._details.get(remote_id)
-            if cached and summary and cached[0] == version:
+            if cached and version and cached[0] == version:
                 self._details.move_to_end(remote_id)
                 return cached[1].model_copy(deep=True)
         try:

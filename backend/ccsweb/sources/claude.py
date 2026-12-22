@@ -90,6 +90,12 @@ class ClaudeAdapter(SourceAdapter):
     def is_available(self) -> bool:
         return self._projects.is_dir()
 
+    def watch_paths(self) -> list[Path]:
+        return [self._projects]
+
+    def is_relevant(self, path: Path) -> bool:
+        return path.suffix in (".jsonl", ".json")
+
     def __init__(self, root: Path | None = None) -> None:
         super().__init__(root)
         self._lock = RLock()

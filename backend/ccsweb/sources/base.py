@@ -42,6 +42,14 @@ class SourceAdapter(ABC):
         """True when this tool's storage exists on this machine."""
         return self.root.exists()
 
+    def watch_paths(self) -> list[Path]:
+        """Where a change means the listing may have changed."""
+        return [self.root]
+
+    def is_relevant(self, path: Path) -> bool:
+        """Whether a changed file under :meth:`watch_paths` can affect the listing."""
+        return True
+
     @abstractmethod
     def list_sessions(self) -> list[SessionSummary]:
         """Return every session, including subagent runs.

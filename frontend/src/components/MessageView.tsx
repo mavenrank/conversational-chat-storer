@@ -1,3 +1,4 @@
+import { memo } from "react";
 import { ArrowUp } from "lucide-react";
 import { WorkSummary, classify } from "./WorkSummary";
 import type { Message } from "@/lib/types";
@@ -21,7 +22,11 @@ import { MessageCopyActions } from "./MessageCopyActions";
  *     "AGENT" 40 times; `continued` suppresses the header and tightens the
  *     padding so a long stretch reads as one block of work.
  */
-export function MessageView({
+/**
+ * Memoized: a live chat refetches its transcript, and TanStack Query keeps the
+ * unchanged messages as the same objects, so only new or changed turns render.
+ */
+export const MessageView = memo(function MessageView({
   message,
   messageIndex,
   sessionId,
@@ -135,7 +140,7 @@ export function MessageView({
         its position in the original array — renumbering would make the lazy
         fetch load the wrong block.
       */}
-      <div className="space-y-2">
+      <div className="message-body space-y-2">
         {(() => {
           const indexed = message.blocks.map((block, i) => ({ block, i }));
           const work = indexed.filter(({ block }) => classify(block) !== null);
@@ -171,4 +176,4 @@ export function MessageView({
       </div>
     </article>
   );
-}
+});

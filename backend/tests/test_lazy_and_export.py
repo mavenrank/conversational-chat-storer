@@ -86,8 +86,8 @@ def test_every_elidable_type_inherits_heavy():
     ``ThinkingBlock`` did not, which turned every session fetch into a 500.
     """
     from ccsweb.lazy import _HEAVY_FIELDS
-    from ccsweb.models.blocks import Heavy, ThinkingBlock
     from ccsweb.models import blocks as blocks_module
+    from ccsweb.models.blocks import Heavy, ThinkingBlock
 
     assert issubclass(ThinkingBlock, Heavy)
 

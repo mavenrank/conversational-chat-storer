@@ -1,4 +1,4 @@
-from threading import Event
+from threading import Event, Semaphore
 
 import pytest
 
@@ -168,8 +168,9 @@ def test_failed_session_is_retried_without_requiring_a_file_change(tmp_path):
     assert service.session(summary).complete
 
 
-def test_background_refresh_coalesces_requests_and_manual_refresh_bypasses_throttle():
-    entered, release, finished = Event(), Event(), Event()
+def test_refreshes_requested_during_a_pass_queue_exactly_one_more():
+    entered, release = Event(), Event()
+    finished = Semaphore(0)
 
     class RegistryStub:
         calls = 0
@@ -183,28 +184,57 @@ def test_background_refresh_coalesces_requests_and_manual_refresh_bypasses_throt
     class ObservedService(CostService):
         def _refresh(self):
             super()._refresh()
-            finished.set()
+            finished.release()
 
     registry = RegistryStub()
     service = ObservedService(registry)
+    service.min_gap_seconds = 0
     service._stats = {"recorded_usd": 2.0, "estimated_usd": 3.0, "processed_sessions": 7}
     refreshing = service.snapshot()
     assert refreshing["running"]
     assert refreshing["processed_sessions"] == 0
+    # The previous totals stay visible while a pass runs.
     assert refreshing["recorded_usd"] == 2.0
     assert refreshing["estimated_usd"] == 3.0
     assert entered.wait(2)
+    service.refresh()
     assert service.snapshot(force=True)["running"]
     assert registry.calls == 1
     release.set()
-    assert finished.wait(2)
-    assert not service.snapshot()["running"]
-    assert registry.calls == 1
-    entered.clear()
-    finished.clear()
-    service.snapshot(force=True)
-    assert entered.wait(2) and finished.wait(2)
+    assert finished.acquire(timeout=2) and finished.acquire(timeout=2)
     assert registry.calls == 2
+    assert not finished.acquire(timeout=0.2)
+    # Reading the totals does not reprice again right away.
+    assert not service.snapshot()["running"]
+    assert registry.calls == 2
+
+
+def test_a_busy_chat_is_repriced_at_most_once_per_gap():
+    finished = Semaphore(0)
+
+    class RegistryStub:
+        calls = 0
+
+        def list_sessions(self, **kwargs):
+            self.calls += 1
+            return []
+
+    class ObservedService(CostService):
+        def _refresh(self):
+            super()._refresh()
+            finished.release()
+
+    registry = RegistryStub()
+    service = ObservedService(registry)
+    service.min_gap_seconds = 0.3
+    service.refresh()
+    assert finished.acquire(timeout=2)
+    for _ in range(5):
+        service.refresh()  # file changes arriving every moment
+    assert registry.calls == 1
+    assert finished.acquire(timeout=2)
+    assert registry.calls == 2
+    assert not finished.acquire(timeout=0.5)
 
 
 def test_recorded_model_spellings_resolve_to_one_rate():
@@ -225,10 +255,16 @@ def test_claude_costs_read_usage_once_per_request_without_building_a_transcript(
     usage = {"input_tokens": 1000, "output_tokens": 100, "cache_read_input_tokens": 0}
     lines = [
         {"type": "user", "message": {"role": "user", "content": "hi"}},
-        {"type": "assistant", "requestId": "r1",
-         "message": {"model": "claude-opus-5-5", "usage": usage, "content": []}},
-        {"type": "assistant", "requestId": "r1",
-         "message": {"model": "claude-opus-5-5", "usage": usage, "content": []}},
+        {
+            "type": "assistant",
+            "requestId": "r1",
+            "message": {"model": "claude-opus-5-5", "usage": usage, "content": []},
+        },
+        {
+            "type": "assistant",
+            "requestId": "r1",
+            "message": {"model": "claude-opus-5-5", "usage": usage, "content": []},
+        },
     ]
     path = tmp_path / "s.jsonl"
     path.write_text("\n".join(json.dumps(line) for line in lines))
@@ -249,9 +285,19 @@ def test_cost_cache_survives_a_restart(tmp_path):
 
         def get_session(self, id):
             reads.append(id)
-            return SessionDetail(id=id, source="gemini", messages=[
-                Message(id="m", role="assistant", model="gemini-3-flash-preview",
-                        provider="google", usage=Usage(input_tokens=100))])
+            return SessionDetail(
+                id=id,
+                source="gemini",
+                messages=[
+                    Message(
+                        id="m",
+                        role="assistant",
+                        model="gemini-3-flash-preview",
+                        provider="google",
+                        usage=Usage(input_tokens=100),
+                    )
+                ],
+            )
 
     cache = tmp_path / "cost-cache.json"
     CostService(RegistryStub(), cache_path=cache)._calculate()
@@ -260,4 +306,3 @@ def test_cost_cache_survives_a_restart(tmp_path):
     restarted._calculate()
     assert len(reads) == 1
     assert restarted.session(summary).complete
-

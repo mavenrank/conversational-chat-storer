@@ -95,8 +95,7 @@ def verify_gemini(root: Path) -> None:
     if logs:
         sample = json.loads(logs[0].read_text(encoding="utf-8", errors="replace"))
         check(
-            isinstance(sample, list)
-            and all("message" in r for r in sample if isinstance(r, dict)),
+            isinstance(sample, list) and all("message" in r for r in sample if isinstance(r, dict)),
             "logs.json is a flat prompt log, correctly excluded from sessions",
         )
 
@@ -118,9 +117,7 @@ def verify_opencode(root: Path) -> None:
     conn = sqlite3.connect(f"file:{db}?immutable=1", uri=True)
     try:
         total = conn.execute("SELECT COUNT(*) FROM session").fetchone()[0]
-        roots = conn.execute(
-            "SELECT COUNT(*) FROM session WHERE parent_id IS NULL"
-        ).fetchone()[0]
+        roots = conn.execute("SELECT COUNT(*) FROM session WHERE parent_id IS NULL").fetchone()[0]
         children = total - roots
         print(f"  {total} sessions: {roots} root, {children} subagent children")
         check(
@@ -137,7 +134,7 @@ def verify_opencode(root: Path) -> None:
         linked = 0
         checked = 0
         for (data,) in conn.execute(
-            "SELECT data FROM part WHERE data LIKE '%\"tool\":\"task\"%' LIMIT 200"
+            'SELECT data FROM part WHERE data LIKE \'%"tool":"task"%\' LIMIT 200'
         ):
             try:
                 part = json.loads(data)

@@ -24,9 +24,10 @@ arrive as ``say:user_feedback``.
 from __future__ import annotations
 
 import json
+from collections.abc import Iterable
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any
 
 from ccsweb.models import (
     Block,
@@ -71,6 +72,9 @@ class KilocodeAdapter(SourceAdapter):
     def is_available(self) -> bool:
         return self._tasks.is_dir()
 
+    def watch_paths(self) -> list[Path]:
+        return [self._tasks]
+
     def _task_dir(self, session_id: str) -> Path | None:
         candidate = self._tasks / session_id
         return candidate if candidate.is_dir() else None
@@ -100,12 +104,8 @@ class KilocodeAdapter(SourceAdapter):
                     cwd=_derive_cwd(entries),
                     created_at=parse_epoch_ms(entries[0].get("ts")),
                     updated_at=parse_epoch_ms(entries[-1].get("ts")),
-                    message_count=sum(
-                        1 for e in entries if _role_of(e, entries) is not None
-                    ),
-                    user_message_count=sum(
-                        1 for e in entries if _role_of(e, entries) == "user"
-                    ),
+                    message_count=sum(1 for e in entries if _role_of(e, entries) is not None),
+                    user_message_count=sum(1 for e in entries if _role_of(e, entries) == "user"),
                     models=sorted(models),
                     providers=sorted(providers),
                     usage=usage,
@@ -115,9 +115,7 @@ class KilocodeAdapter(SourceAdapter):
 
         # Sort on a datetime throughout; mixing datetime with a numeric fallback
         # raises a TypeError as soon as one session lacks timestamps.
-        sessions.sort(
-            key=lambda s: s.updated_at or s.created_at or datetime.min, reverse=True
-        )
+        sessions.sort(key=lambda s: s.updated_at or s.created_at or datetime.min, reverse=True)
         return sessions
 
     def get_session(self, session_id: str) -> SessionDetail | None:

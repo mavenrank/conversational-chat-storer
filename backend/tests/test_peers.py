@@ -1,4 +1,4 @@
-"""Merging another machine's history over HTTP, and refusing unauthenticated readers."""
+"""Indexing another machine's history over HTTP, and refusing unauthenticated readers."""
 
 from __future__ import annotations
 
@@ -9,8 +9,19 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import pytest
 from fastapi.testclient import TestClient
 
+from ccsweb.index import Indexer
 from ccsweb.peers import Peer
 from ccsweb.registry import Registry
+
+
+def indexed(*peers: Peer) -> Registry:
+    """A registry whose index has polled each peer once."""
+    registry = Registry(peers=list(peers))
+    indexer = Indexer(registry.index, registry)
+    for peer in peers:
+        indexer.refresh_peer(peer)
+    return registry
+
 
 TOKEN = "s3cret"
 
@@ -79,7 +90,7 @@ def peer_url():
 
 def test_peer_sessions_merge_with_device_ids_and_open_by_those_ids(peer_url):
     url, seen = peer_url
-    registry = Registry(peers=[Peer("mba", url, TOKEN)])
+    registry = indexed(Peer("mba", url, TOKEN))
 
     listed = registry.list_sessions()
     assert [s.id for s in listed] == ["@mba/codex:thread-1"]
@@ -97,11 +108,25 @@ def test_peer_sessions_merge_with_device_ids_and_open_by_those_ids(peer_url):
 def test_offline_or_wrong_token_peer_keeps_the_list_working(peer_url):
     url, _ = peer_url
     wrong = Peer("mba", url, "nope")
-    assert Registry(peers=[wrong]).list_sessions() == []
+    assert indexed(wrong).list_sessions() == []
     assert wrong.status().error == "Wrong token"
     gone = Peer("gone", "http://127.0.0.1:9", TOKEN, timeout_seconds=1)
-    assert Registry(peers=[gone]).list_sessions() == []
+    assert indexed(gone).list_sessions() == []
     assert not gone.status().online
+
+
+def test_a_sleeping_machine_keeps_its_chats_listed(peer_url):
+    url, _ = peer_url
+    peer = Peer("mba", url, TOKEN)
+    registry = indexed(peer)
+    version = registry.index.version
+    peer.url = "http://127.0.0.1:9"
+    peer.timeout_seconds = 1
+    Indexer(registry.index, registry).refresh_peer(peer)
+    assert [s.id for s in registry.list_sessions()] == ["@mba/codex:thread-1"]
+    assert not peer.status().online
+    # Going offline is announced once, so the device list can update.
+    assert registry.index.version == version + 1
 
 
 def test_network_clients_need_the_token(monkeypatch):

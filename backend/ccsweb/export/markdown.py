@@ -118,7 +118,7 @@ def _render_tool(block) -> list[str]:
         return [f"#### Edit: {detail.path}", "", "```diff", body, "```", ""]
 
     if category == "command":
-        lines = [f"#### Command", "", "```bash", detail.command, "```", ""]
+        lines = ["#### Command", "", "```bash", detail.command, "```", ""]
         if detail.output:
             fence = _fence_for(detail.output)
             lines += [fence, detail.output, fence, ""]

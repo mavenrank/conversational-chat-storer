@@ -9,6 +9,9 @@ import {
 } from "lucide-react";
 import * as Dialog from "@radix-ui/react-dialog";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { queries } from "@/lib/queries";
+import { useLiveStatus } from "@/lib/live";
+import { RunSpinner } from "./RunSpinner";
 import { api } from "@/lib/api";
 import { formatBytes, formatTokens } from "@/lib/format";
 import { Button } from "./ui/button";
@@ -26,16 +29,8 @@ type NavProps = {
 };
 
 export function TopNav(props: NavProps) {
-  const { data: stats } = useQuery({
-    queryKey: ["stats"],
-    queryFn: api.stats,
-    refetchInterval: 30_000,
-  });
-  const { data: costs } = useQuery({
-    queryKey: ["costs"],
-    queryFn: api.costs,
-    refetchInterval: (query) => (query.state.data?.running ? 2000 : 30_000),
-  });
+  const { data: stats } = useQuery(queries.stats());
+  const { data: costs } = useQuery(queries.costs());
   return (
     <header className="flex h-12 min-w-0 shrink-0 items-center gap-2 border-b border-border bg-background px-2 sm:gap-3 sm:px-3">
       <SidebarTrigger />
@@ -48,6 +43,7 @@ export function TopNav(props: NavProps) {
         </span>
       </div>
       <div className="ml-auto flex min-w-0 items-center gap-1 sm:gap-2">
+        <LiveStatus />
         {stats && (
           <Tooltip>
             <TooltipTrigger asChild>
@@ -126,6 +122,25 @@ export function TopNav(props: NavProps) {
   );
 }
 
+/** Quiet unless something is off: still indexing, or the live stream is down. */
+function LiveStatus() {
+  const { connected, indexing } = useLiveStatus();
+  if (connected && !indexing) return null;
+  return (
+    <span
+      className="inline-flex items-center gap-1.5 text-xs text-muted-foreground"
+      title={
+        connected
+          ? "Reading chat history in the background. The list fills in as it goes."
+          : "Lost the live connection to the CCS server. Retrying."
+      }
+    >
+      <RunSpinner size={12} active />
+      {connected ? "Indexing" : "Reconnecting"}
+    </span>
+  );
+}
+
 function SettingsDialog({
   theme,
   onThemeToggle,
@@ -137,13 +152,10 @@ function SettingsDialog({
   const client = useQueryClient();
   const refresh = useMutation({
     mutationFn: api.refreshCosts,
-    onSuccess: (result) => client.setQueryData(["costs"], result),
+    onSuccess: (result) =>
+      client.setQueryData(queries.costs().queryKey, result),
   });
-  const { data: costs, error: costError } = useQuery({
-    queryKey: ["costs"],
-    queryFn: api.costs,
-    refetchInterval: (query) => (query.state.data?.running ? 2000 : 30_000),
-  });
+  const { data: costs, error: costError } = useQuery(queries.costs());
   return (
     <Dialog.Root>
       <Dialog.Trigger asChild>
@@ -342,10 +354,7 @@ function SettingsDialog({
 
 function ArchiveButton() {
   const client = useQueryClient();
-  const { data } = useQuery({
-    queryKey: ["archive"],
-    queryFn: api.archive.stats,
-  });
+  const { data } = useQuery(queries.archive());
   const [result, setResult] = useState<string | null>(null);
   const run = useMutation({
     mutationFn: api.archive.run,

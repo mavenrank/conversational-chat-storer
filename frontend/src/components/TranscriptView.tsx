@@ -10,6 +10,7 @@ import {
   ShieldCheck,
 } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
+import { queries } from "@/lib/queries";
 import { api, isNotFound } from "@/lib/api";
 import type { SessionSummary } from "@/lib/types";
 import { SOURCE_STYLE } from "@/lib/sources";
@@ -40,14 +41,8 @@ export function TranscriptView({
   showApprovalReviews?: boolean;
 }) {
   const { data, isLoading, error, refetch, isFetching } = useQuery({
-    queryKey: ["session", sessionId],
-    queryFn: () => api.session(sessionId!),
+    ...queries.session(sessionId ?? ""),
     enabled: Boolean(sessionId),
-    staleTime: 5000,
-    // A missing chat will not reappear by polling; other failures retry briefly.
-    retry: (count, failure) => !isNotFound(failure) && count < 2,
-    refetchInterval: (query) =>
-      isNotFound(query.state.error) ? false : 10_000,
   });
   if (!sessionId)
     return (

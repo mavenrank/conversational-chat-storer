@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hmac
+from contextlib import asynccontextmanager
 from ipaddress import ip_address
 from pathlib import Path
 
@@ -10,7 +11,7 @@ from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
-from ccsweb.api.routes import router
+from ccsweb.api.routes import router, start_background, stop_background
 from ccsweb.config import access_token, allowed_clients, get_settings
 
 
@@ -29,12 +30,22 @@ def _version() -> str:
         return "0.0.0"
 
 
+@asynccontextmanager
+async def _lifespan(_app: FastAPI):
+    start_background()
+    try:
+        yield
+    finally:
+        stop_background()
+
+
 def create_app() -> FastAPI:
     settings = get_settings()
     app = FastAPI(
         title="CCS",
         description="Unified viewer for AI coding-tool chat history.",
         version=_version(),
+        lifespan=_lifespan,
     )
     app.add_middleware(
         CORSMiddleware,
@@ -42,6 +53,7 @@ def create_app() -> FastAPI:
         allow_credentials=False,
         allow_methods=["GET", "POST", "PUT"],
         allow_headers=["*"],
+        expose_headers=["ETag"],
     )
     app.include_router(router)
 

@@ -12,11 +12,12 @@ and applies the rules that are the whole point of this app:
 
 from __future__ import annotations
 
+import logging
+import threading
 from dataclasses import dataclass, field
-from threading import RLock
-from time import monotonic
 
 from ccsweb.config import Settings, get_settings
+from ccsweb.index import SessionIndex
 from ccsweb.models import SessionDetail, SessionSummary
 from ccsweb.peers import Peer, load_peers, split_peer_id
 from ccsweb.sources.base import SourceAdapter
@@ -27,6 +28,8 @@ from ccsweb.sources.kilocode import KilocodeAdapter
 from ccsweb.sources.opencode import OpenCodeAdapter
 
 SEPARATOR = ":"
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -45,9 +48,11 @@ class SourceStatus:
 class Registry:
     adapters: dict[str, SourceAdapter] = field(default_factory=dict)
     peers: list[Peer] = field(default_factory=list)
-    index_ttl_seconds: float = 5
-    _index: dict[str, tuple[float, list[SessionSummary]]] = field(default_factory=dict, init=False)
-    _index_lock: RLock = field(default_factory=RLock, init=False, repr=False)
+    #: Listings come from the index, which the indexer keeps current in the
+    #: background; a source is read on the request path only if never seen.
+    index: SessionIndex = field(default_factory=lambda: SessionIndex(None))
+    _locks: dict[str, threading.Lock] = field(default_factory=dict, init=False, repr=False)
+    _guard: threading.Lock = field(default_factory=threading.Lock, init=False, repr=False)
 
     @classmethod
     def from_settings(cls, settings: Settings | None = None) -> Registry:
@@ -65,43 +70,60 @@ class Registry:
         return cls(
             adapters={a.source_id: a for a in adapters},
             peers=load_peers(settings.archive_root.parent / "peers.json"),
-            index_ttl_seconds=settings.index_ttl_seconds,
+            index=SessionIndex(settings.archive_root.parent / "index.sqlite"),
         )
-
-    def _sessions(self, adapter: SourceAdapter) -> list[SessionSummary]:
-        # Sources, timeline and statistics arrive concurrently on first load.
-        # Coalesce their scans and cache native IDs, never mutated API objects.
-        with self._index_lock:
-            cached = self._index.get(adapter.source_id)
-            if cached and monotonic() - cached[0] < self.index_ttl_seconds:
-                return cached[1]
-            sessions = adapter.list_sessions()
-            self._index[adapter.source_id] = monotonic(), sessions
-            return sessions
 
     # ------------------------------------------------------------------ #
 
     def statuses(self) -> list[SourceStatus]:
+        sessions = self.list_sessions(include_peers=False)
         result = []
         for adapter in self.adapters.values():
-            status = SourceStatus(
-                id=adapter.source_id,
-                display_name=adapter.display_name,
-                available=adapter.is_available(),
-                root=str(adapter.root),
+            available = adapter.is_available()
+            result.append(
+                SourceStatus(
+                    id=adapter.source_id,
+                    display_name=adapter.display_name,
+                    available=available,
+                    root=str(adapter.root),
+                    session_count=sum(s.source == adapter.source_id for s in sessions),
+                )
             )
-            if status.available:
-                try:
-                    status.session_count = sum(
-                        1
-                        for s in self._sessions(adapter)
-                        if not s.is_subagent and not s.is_approval_review and not s.is_fork
-                    )
-                except Exception as exc:  # noqa: BLE001 - surfaced in the UI
-                    status.available = False
-                    status.error = str(exc)
-            result.append(status)
         return result
+
+    def scan_source(self, source_id: str) -> list[SessionSummary]:
+        """Read one source now, with global ids. The indexer's input."""
+        result = []
+        for session in self.adapters[source_id].list_sessions():
+            session = session.model_copy(deep=True)
+            session.id = make_global_id(source_id, session.id)
+            if session.parent_session_id:
+                session.parent_session_id = make_global_id(source_id, session.parent_session_id)
+            if session.fork_of:
+                session.fork_of = make_global_id(source_id, session.fork_of)
+            result.append(session)
+        return result
+
+    def refresh_source(self, source_id: str, only_if_unknown: bool = False) -> list[str]:
+        """Re-read one source into the index; returns the ids that changed.
+
+        One read per source at a time: a request that needs a source the index
+        has never seen waits for the indexer's read instead of starting another.
+        """
+        with self._guard:
+            lock = self._locks.setdefault(source_id, threading.Lock())
+        scope = ("", source_id)
+        with lock:
+            if only_if_unknown and self.index.is_known(scope):
+                return []
+            adapter = self.adapters[source_id]
+            try:
+                sessions = self.scan_source(source_id) if adapter.is_available() else []
+            except Exception:  # noqa: BLE001 - one broken source must not stop the others
+                logger.exception("Reading %s failed", source_id)
+                self.index.mark_known(scope)  # keep its last rows; retry on the next change
+                return []
+            return self.index.replace(scope, sessions)
 
     def list_sessions(
         self,
@@ -111,46 +133,22 @@ class Registry:
         include_forks: bool = False,
         include_peers: bool = True,
     ) -> list[SessionSummary]:
-        """Merged, newest-first listing across sources and, by default, other machines."""
-        merged: list[SessionSummary] = []
-        for source_id, adapter in self.adapters.items():
-            if sources and source_id not in sources:
-                continue
-            if not adapter.is_available():
-                continue
-            try:
-                sessions = self._sessions(adapter)
-            except Exception:  # noqa: BLE001 - a broken source must not break the list
-                continue
-            for session in sessions:
-                if session.is_subagent and not include_subagents:
-                    continue
-                if session.is_approval_review and not include_approval_reviews:
-                    continue
-                # Resume/fork transcripts duplicate a conversation's whole
-                # history; only the longest is listed.
-                if session.is_fork and not include_forks:
-                    continue
-                session = session.model_copy(deep=True)
-                session.id = make_global_id(source_id, session.id)
-                if session.parent_session_id:
-                    session.parent_session_id = make_global_id(source_id, session.parent_session_id)
-                if session.fork_of:
-                    session.fork_of = make_global_id(source_id, session.fork_of)
-                merged.append(session)
+        """Merged, newest-first listing across sources and, by default, other machines.
 
-        for peer in self.peers if include_peers else ():
-            for session in peer.list_sessions():
-                if sources and session.source not in sources:
-                    continue
-                if session.is_subagent and not include_subagents:
-                    continue
-                if session.is_approval_review and not include_approval_reviews:
-                    continue
-                if session.is_fork and not include_forks:
-                    continue
-                merged.append(session.model_copy(deep=True))
-
+        Returned summaries are shared with the index; copy before mutating.
+        """
+        for source_id in self.adapters:
+            self.refresh_source(source_id, only_if_unknown=True)
+        pool = self.index.sessions()
+        merged = [
+            s
+            for s in pool
+            if (not sources or s.source in sources)
+            and (include_subagents or not s.is_subagent)
+            and (include_approval_reviews or not s.is_approval_review)
+            and (include_forks or not s.is_fork)
+            and (include_peers or s.device is None)
+        ]
         merged.sort(key=_sort_key, reverse=True)
         return merged
 
@@ -158,7 +156,9 @@ class Registry:
         remote = split_peer_id(global_id)
         if remote is not None:
             peer = next((p for p in self.peers if p.name == remote[0]), None)
-            return peer.get_session(remote[1]) if peer else None
+            known = self.index.get(global_id)
+            version = str(known.updated_at) if known else ""
+            return peer.get_session(remote[1], version) if peer else None
         parsed = split_global_id(global_id)
         if parsed is None:
             return None

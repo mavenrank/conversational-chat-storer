@@ -441,3 +441,15 @@
     animation: none;
   }
 }
+
+/*
+ * Long transcripts: the browser skips layout and paint for message bodies that
+ * are off screen, so a 2,000-turn chat scrolls like a short one. Headers stay
+ * outside the containment so their menus can overflow, and browser find still
+ * searches the skipped content.
+ */
+.message-body {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 160px;
+}
+

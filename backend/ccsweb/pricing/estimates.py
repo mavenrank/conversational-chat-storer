@@ -197,4 +197,3 @@ def claude_requests(path: Path) -> Iterable[tuple[str | None, str | None, Usage]
         key = str(record.get("requestId") or message.get("id") or index)
         requests[key] = (message.get("model"), "anthropic", usage)
     return requests.values()
-

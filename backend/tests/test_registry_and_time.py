@@ -42,10 +42,12 @@ def test_concurrent_initial_requests_share_one_scan_and_keep_native_ids():
     with ThreadPoolExecutor(max_workers=3) as pool:
         list(pool.map(request, range(3)))
     assert adapter.calls == 1
-    assert registry._index["codex"][1][0].id == "native"
-    assert registry.list_sessions()[0].fork_of == "codex:parent"
-    registry.index_ttl_seconds = 0
+    listed = registry.list_sessions()[0]
+    assert (listed.id, listed.fork_of) == ("codex:native", "codex:parent")
+    # Requests read the index; only the indexer re-reads the source.
     registry.list_sessions()
+    assert adapter.calls == 1
+    registry.refresh_source("codex")
     assert adapter.calls == 2
 
 

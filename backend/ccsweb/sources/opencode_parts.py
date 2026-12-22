@@ -107,7 +107,9 @@ def parse_tool(part: dict[str, Any]) -> ToolUseBlock:
     name = str(part.get("tool") or "unknown")
     state = part.get("state") if isinstance(part.get("state"), dict) else {}
     raw_status = str(state.get("status") or "completed")
-    status = raw_status if raw_status in {"pending", "running", "completed", "error"} else "completed"
+    status = (
+        raw_status if raw_status in {"pending", "running", "completed", "error"} else "completed"
+    )
     args = state.get("input") if isinstance(state.get("input"), dict) else {}
     output = state.get("output")
     output_text = output if isinstance(output, str) else json.dumps(output) if output else ""

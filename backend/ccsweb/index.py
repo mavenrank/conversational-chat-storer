@@ -1,0 +1,299 @@
+"""The session index: every chat's summary, kept current in the background.
+
+Requests never scan chat stores. The indexer refreshes each source when its
+files change (and on a slow sweep, because "running" expires with time), stores
+the summaries in SQLite so the next start is instant, and bumps a version that
+``/api/events`` pushes to the browser, which then refetches only what changed.
+
+Rows are grouped in scopes: ``("", source)`` for this machine's sources and
+``(device, "*")`` for another machine. Replacing a scope upserts changed rows
+and drops rows that disappeared. An offline machine's scope is simply not
+replaced, so its chats stay listed while it sleeps.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import logging
+import sqlite3
+import threading
+import time
+from collections import deque
+from collections.abc import Callable, Iterable
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+from ccsweb.models import SessionSummary
+
+logger = logging.getLogger(__name__)
+
+SCHEMA_VERSION = 1
+
+
+class SessionIndex:
+    def __init__(self, path: Path | None) -> None:
+        self.path = path
+        self._lock = threading.RLock()
+        self._rows: dict[str, tuple[tuple[str, str], str, SessionSummary]] = {}
+        self._version = 0
+        self._changes: deque[tuple[int, list[str]]] = deque(maxlen=64)
+        self._known: set[tuple[str, str]] = set()
+        self._db: sqlite3.Connection | None = None
+        self._open()
+
+    # Persistence -----------------------------------------------------------
+
+    def _open(self) -> None:
+        if self.path is None:
+            return
+        try:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            db = sqlite3.connect(self.path, check_same_thread=False, isolation_level=None)
+            db.execute("PRAGMA journal_mode=WAL")
+            db.execute("PRAGMA synchronous=NORMAL")
+            if db.execute("PRAGMA user_version").fetchone()[0] != SCHEMA_VERSION:
+                db.execute("DROP TABLE IF EXISTS sessions")
+                db.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
+            db.execute(
+                "CREATE TABLE IF NOT EXISTS sessions (id TEXT PRIMARY KEY, device TEXT NOT NULL,"
+                " scope TEXT NOT NULL, digest TEXT NOT NULL, data TEXT NOT NULL)"
+            )
+            for sid, device, scope, digest, data in db.execute(
+                "SELECT id, device, scope, digest, data FROM sessions"
+            ):
+                try:
+                    summary = SessionSummary.model_validate_json(data)
+                except ValueError:
+                    continue
+                self._rows[sid] = (device, scope), digest, summary
+                self._known.add((device, scope))
+            self._db = db
+        except sqlite3.Error:
+            logger.warning("Session index unavailable; running from memory", exc_info=True)
+            self._db = None
+
+    # Reads -----------------------------------------------------------------
+
+    @property
+    def version(self) -> int:
+        return self._version
+
+    def sessions(self) -> list[SessionSummary]:
+        """All indexed summaries. Callers must not mutate them."""
+        with self._lock:
+            return [row[2] for row in self._rows.values()]
+
+    def get(self, session_id: str) -> SessionSummary | None:
+        with self._lock:
+            row = self._rows.get(session_id)
+            return row[2] if row else None
+
+    def changes_since(self, version: int) -> list[str] | None:
+        """Ids changed after ``version``; ``None`` when too old to know."""
+        with self._lock:
+            if version >= self._version:
+                return []
+            if not self._changes or self._changes[0][0] > version + 1:
+                return None
+            return sorted({i for v, ids in self._changes if v > version for i in ids})
+
+    def is_known(self, scope: tuple[str, str]) -> bool:
+        """Whether ``scope`` has been read, in this run or a saved one."""
+        return scope in self._known
+
+    def mark_known(self, scope: tuple[str, str]) -> None:
+        self._known.add(scope)
+
+    def count(self, device: str = "") -> int:
+        with self._lock:
+            return sum(
+                1
+                for (dev, _), _, s in self._rows.values()
+                if dev == device and not (s.is_subagent or s.is_approval_review or s.is_fork)
+            )
+
+    # Writes ----------------------------------------------------------------
+
+    def replace(self, scope: tuple[str, str], sessions: Iterable[SessionSummary]) -> list[str]:
+        """Make ``scope`` hold exactly ``sessions``; returns the ids that changed."""
+        incoming = {}
+        for session in sessions:
+            data = session.model_dump_json()
+            incoming[session.id] = (
+                hashlib.blake2b(data.encode(), digest_size=12).hexdigest(),
+                data,
+                session,
+            )
+        with self._lock:
+            current = {sid for sid, row in self._rows.items() if row[0] == scope}
+            removed = current - incoming.keys()
+            changed = [
+                sid
+                for sid, (digest, _, _) in incoming.items()
+                if sid not in self._rows or self._rows[sid][1] != digest
+            ]
+            for sid in removed:
+                del self._rows[sid]
+            for sid in changed:
+                digest, _, summary = incoming[sid]
+                self._rows[sid] = scope, digest, summary
+            self._known.add(scope)
+            ids = changed + sorted(removed)
+            if ids:
+                self._version += 1
+                self._changes.append((self._version, ids))
+                self._persist(scope, [incoming[s] for s in changed], removed)
+            return ids
+
+    def touch(self) -> None:
+        """Announce a change that is not a row change (costs, devices)."""
+        with self._lock:
+            self._version += 1
+            self._changes.append((self._version, []))
+
+    def _persist(self, scope, rows, removed) -> None:
+        if self._db is None:
+            return
+        device, name = scope
+        try:
+            self._db.execute("BEGIN")
+            self._db.executemany(
+                "INSERT OR REPLACE INTO sessions VALUES (?,?,?,?,?)",
+                [(s.id, device, name, digest, data) for digest, data, s in rows],
+            )
+            self._db.executemany("DELETE FROM sessions WHERE id=?", [(i,) for i in removed])
+            self._db.execute("COMMIT")
+        except sqlite3.Error:
+            logger.warning("Could not save the session index", exc_info=True)
+            try:
+                self._db.execute("ROLLBACK")
+            except sqlite3.Error:
+                pass
+
+
+class Indexer:
+    """Keeps a :class:`SessionIndex` current from local sources and other machines."""
+
+    #: Changes inside one source are coalesced at most this often.
+    min_interval = 2.0
+    #: Time alone changes state ("running" expires), so everything is re-read this often.
+    sweep_interval = 60.0
+
+    def __init__(self, index: SessionIndex, registry) -> None:
+        self.index = index
+        self.registry = registry
+        self._stop = threading.Event()
+        self._dirty: set[str] = set()
+        self._wake = threading.Condition()
+        self._last: dict[str, float] = {}
+        self._threads: list[threading.Thread] = []
+        #: Set once every local source has been read in this run.
+        self.initial_done = threading.Event()
+        #: Called with the ids whenever local rows change (prices them, for one).
+        self.on_change: Callable[[list[str]], None] | None = None
+
+    # Lifecycle -------------------------------------------------------------
+
+    def start(self) -> None:
+        self._spawn(self._initial, "index-initial")
+        self._spawn(self._loop, "index-loop")
+        self._spawn(self._watch, "index-watch")
+        for peer in self.registry.peers:
+            self._spawn(lambda peer=peer: self._peer_loop(peer), f"index-peer-{peer.name}")
+
+    def stop(self) -> None:
+        self._stop.set()
+        with self._wake:
+            self._wake.notify_all()
+
+    def _spawn(self, target, name) -> None:
+        thread = threading.Thread(target=target, name=name, daemon=True)
+        thread.start()
+        self._threads.append(thread)
+
+    # Local sources ----------------------------------------------------------
+
+    def refresh(self, source_id: str) -> list[str]:
+        self._last[source_id] = time.monotonic()
+        changed = self.registry.refresh_source(source_id)
+        if changed and self.on_change:
+            self.on_change(changed)
+        return changed
+
+    def refresh_all(self) -> None:
+        # Sources are independent and mostly I/O bound; cold scans overlap.
+        with ThreadPoolExecutor(max_workers=len(self.registry.adapters) or 1) as pool:
+            list(pool.map(self.refresh, list(self.registry.adapters)))
+
+    def mark_dirty(self, source_id: str) -> None:
+        with self._wake:
+            self._dirty.add(source_id)
+            self._wake.notify_all()
+
+    def _initial(self) -> None:
+        self.refresh_all()
+        self.initial_done.set()
+        self.index.touch()
+
+    def _loop(self) -> None:
+        next_sweep = time.monotonic() + self.sweep_interval
+        while not self._stop.is_set():
+            with self._wake:
+                self._wake.wait(timeout=1.0)
+                due = {
+                    s
+                    for s in self._dirty
+                    if time.monotonic() - self._last.get(s, 0) >= self.min_interval
+                }
+                self._dirty -= due
+            for source_id in due:
+                self.refresh(source_id)
+            if time.monotonic() >= next_sweep:
+                next_sweep = time.monotonic() + self.sweep_interval
+                self.refresh_all()
+
+    def _watch(self) -> None:
+        try:
+            from watchfiles import watch
+        except ImportError:
+            return  # the sweep still keeps the index current
+        roots = {
+            source_id: [p for p in adapter.watch_paths() if p.exists()]
+            for source_id, adapter in self.registry.adapters.items()
+        }
+        paths = sorted({str(p) for ps in roots.values() for p in ps})
+        if not paths:
+            return
+        try:
+            for changes in watch(
+                *paths,
+                stop_event=self._stop,
+                debounce=800,
+                rust_timeout=5000,
+                yield_on_timeout=False,
+            ):
+                for _, changed in changes:
+                    for source_id, ps in roots.items():
+                        if any(changed.startswith(str(p)) for p in ps) and self.registry.adapters[
+                            source_id
+                        ].is_relevant(Path(changed)):
+                            self.mark_dirty(source_id)
+        except Exception:  # noqa: BLE001 - watching is an optimization over the sweep
+            logger.warning("File watching stopped; relying on the periodic sweep", exc_info=True)
+
+    # Other machines ---------------------------------------------------------
+
+    def refresh_peer(self, peer) -> list[str]:
+        was_online = peer.status().online
+        sessions = peer.fetch()
+        changed = [] if sessions is None else self.index.replace((peer.name, "*"), sessions)
+        if changed and self.on_change:
+            self.on_change(changed)
+        if not changed and peer.status().online != was_online:
+            self.index.touch()  # the devices list shows who is online
+        return changed
+
+    def _peer_loop(self, peer) -> None:
+        while not self._stop.is_set():
+            self.refresh_peer(peer)
+            self._stop.wait(peer.list_ttl_seconds)

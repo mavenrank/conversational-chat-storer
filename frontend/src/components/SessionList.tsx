@@ -1,4 +1,11 @@
-import { useMemo, useState, type ReactNode } from "react";
+import {
+  memo,
+  useCallback,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import {
   ArrowDownWideNarrow,
   GitBranch,
@@ -8,7 +15,7 @@ import {
   X,
 } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
-import { api } from "@/lib/api";
+import { queries } from "@/lib/queries";
 import type { SessionSummary } from "@/lib/types";
 import {
   dateGroup,
@@ -63,16 +70,19 @@ export function SessionList({
   onSortByLatest: () => void;
 }) {
   const open = useMemo(() => new Set(openIds), [openIds]);
-  const { data: availableSources } = useQuery({
-    queryKey: ["sources"],
-    queryFn: api.sources,
-    refetchInterval: 30_000,
-  });
-  const { data: devices } = useQuery({
-    queryKey: ["devices"],
-    queryFn: api.devices,
-    refetchInterval: 60_000,
-  });
+  // Rows are memoized, so they get stable handlers that call the latest props.
+  const handlers = useRef({ onOpen, onPin });
+  handlers.current = { onOpen, onPin };
+  const openRow = useCallback(
+    (session: SessionSummary) => handlers.current.onOpen(session),
+    [],
+  );
+  const pinRow = useCallback(
+    (session: SessionSummary) => handlers.current.onPin(session),
+    [],
+  );
+  const { data: availableSources } = useQuery(queries.sources());
+  const { data: devices } = useQuery(queries.devices());
   // "" is every machine; the local machine's chats carry device = null.
   const [device, setDevice] = useState("");
   const localName = devices?.find((d) => d.local)?.name ?? "This device";
@@ -269,111 +279,25 @@ export function SessionList({
         )}
         <SidebarMenu>
           {visible.map((session, index) => {
-            const active = activeId === session.id;
-            const style = SOURCE_STYLE[session.source];
             const stamp = session.updated_at ?? session.created_at;
             const group = showGroups ? dateGroup(stamp) : null;
             const previous = visible[index - 1];
             const header =
               group &&
               (index === 0 ||
-                group !==
-                  dateGroup(previous.updated_at ?? previous.created_at));
+                group !== dateGroup(previous.updated_at ?? previous.created_at))
+                ? group
+                : null;
             return (
-              <SidebarMenuItem key={session.id}>
-                {header && (
-                  <div className="px-2 pb-1 pt-3 text-[10.5px] font-semibold uppercase tracking-wider text-muted-foreground/70 first:pt-1">
-                    {group}
-                  </div>
-                )}
-                <SidebarMenuButton
-                  isActive={active}
-                  onClick={() => onOpen(session)}
-                  onDoubleClick={() => onPin(session)}
-                  title={`${session.title}\n${style.label}${session.models.length ? ` · ${session.models.join(", ")}` : ""}\n${formatTokens(session.usage.output_tokens)} tokens generated\n${session.cwd}\n${formatDateTime(stamp)}`}
-                  className={cn(
-                    "px-2.5 py-2",
-                    active
-                      ? "border-border bg-sidebar-accent"
-                      : "hover:bg-sidebar-accent/60",
-                  )}
-                >
-                  <div className="flex min-w-0 items-center gap-2">
-                    <SourceIcon
-                      source={session.source}
-                      className={cn(
-                        "h-3.5 w-3.5 shrink-0",
-                        active ? "text-foreground" : "text-muted-foreground",
-                      )}
-                    />
-                    <span className="min-w-0 flex-1 truncate text-[13px] font-medium leading-5 text-foreground">
-                      {session.title || "Untitled chat"}
-                    </span>
-                    {session.run_status === "running" ? (
-                      <RunStatus session={session} compact />
-                    ) : (
-                      <span className="shrink-0 text-[11px] tabular-nums text-muted-foreground">
-                        {formatShortRelative(stamp)}
-                      </span>
-                    )}
-                  </div>
-                  <div className="mt-0.5 flex min-w-0 items-center gap-1.5 pl-[22px] text-[11px] leading-4 text-muted-foreground">
-                    {session.is_subagent && (
-                      <span className="shrink-0 font-medium text-foreground/80">
-                        Agent
-                      </span>
-                    )}
-                    {session.device && (
-                      <span
-                        className="inline-flex shrink-0 items-center gap-0.5"
-                        title={`Recorded on ${session.device}`}
-                      >
-                        <Laptop size={11} />
-                        {session.device} ·
-                      </span>
-                    )}
-                    {session.is_approval_review && (
-                      <span className="inline-flex shrink-0 items-center gap-0.5">
-                        <ShieldCheck size={11} />
-                        Review
-                      </span>
-                    )}
-                    {session.is_archived && (
-                      <span className="shrink-0 rounded bg-muted px-1 text-[10px]">
-                        Archived
-                      </span>
-                    )}
-                    <span className="min-w-0 truncate" title={session.cwd}>
-                      {session.project?.name || style.label}
-                    </span>
-                    {session.user_message_count > 0 && (
-                      <span className="shrink-0 tabular-nums text-muted-foreground/70">
-                        · {session.user_message_count}
-                        {session.counts_exact ? "" : "+"} prompt
-                        {session.user_message_count === 1 ? "" : "s"}
-                      </span>
-                    )}
-                    {session.subagent_count > 0 && (
-                      <span
-                        className="ml-auto flex shrink-0 items-center gap-0.5"
-                        title={`${session.subagent_count} agent runs`}
-                      >
-                        <GitBranch size={11} />
-                        {session.subagent_count}
-                      </span>
-                    )}
-                    {open.has(session.id) && !active && (
-                      <span
-                        className={cn(
-                          "h-1.5 w-1.5 shrink-0 rounded-full bg-muted-foreground/70",
-                          session.subagent_count > 0 ? "" : "ml-auto",
-                        )}
-                        title="Open in a tab"
-                      />
-                    )}
-                  </div>
-                </SidebarMenuButton>
-              </SidebarMenuItem>
+              <SessionRow
+                key={session.id}
+                session={session}
+                header={header}
+                active={activeId === session.id}
+                isOpen={open.has(session.id)}
+                onOpen={openRow}
+                onPin={pinRow}
+              />
             );
           })}
         </SidebarMenu>
@@ -392,6 +316,127 @@ export function SessionList({
     </div>
   );
 }
+
+/**
+ * One history row. Memoized: TanStack Query keeps unchanged sessions as the
+ * same objects across refetches, so an update re-renders only the rows that
+ * changed. Off-screen rows skip layout and paint (`content-visibility`), which
+ * keeps a sidebar of thousands of chats smooth while browser find still works.
+ */
+const SessionRow = memo(function SessionRow({
+  session,
+  header,
+  active,
+  isOpen,
+  onOpen,
+  onPin,
+}: {
+  session: SessionSummary;
+  header: string | null;
+  active: boolean;
+  isOpen: boolean;
+  onOpen: (session: SessionSummary) => void;
+  onPin: (session: SessionSummary) => void;
+}) {
+  const style = SOURCE_STYLE[session.source];
+  const stamp = session.updated_at ?? session.created_at;
+  return (
+    <SidebarMenuItem className="[contain-intrinsic-size:auto_52px] [content-visibility:auto]">
+      {header && (
+        <div className="px-2 pb-1 pt-3 text-[10.5px] font-semibold uppercase tracking-wider text-muted-foreground/70 first:pt-1">
+          {header}
+        </div>
+      )}
+          <SidebarMenuButton
+            isActive={active}
+            onClick={() => onOpen(session)}
+            onDoubleClick={() => onPin(session)}
+            title={`${session.title}\n${style.label}${session.models.length ? ` · ${session.models.join(", ")}` : ""}\n${formatTokens(session.usage.output_tokens)} tokens generated\n${session.cwd}\n${formatDateTime(stamp)}`}
+            className={cn(
+              "px-2.5 py-2",
+              active
+                ? "border-border bg-sidebar-accent"
+                : "hover:bg-sidebar-accent/60",
+            )}
+          >
+            <div className="flex min-w-0 items-center gap-2">
+              <SourceIcon
+                source={session.source}
+                className={cn(
+                  "h-3.5 w-3.5 shrink-0",
+                  active ? "text-foreground" : "text-muted-foreground",
+                )}
+              />
+              <span className="min-w-0 flex-1 truncate text-[13px] font-medium leading-5 text-foreground">
+                {session.title || "Untitled chat"}
+              </span>
+              {session.run_status === "running" ? (
+                <RunStatus session={session} compact />
+              ) : (
+                <span className="shrink-0 text-[11px] tabular-nums text-muted-foreground">
+                  {formatShortRelative(stamp)}
+                </span>
+              )}
+            </div>
+            <div className="mt-0.5 flex min-w-0 items-center gap-1.5 pl-[22px] text-[11px] leading-4 text-muted-foreground">
+              {session.is_subagent && (
+                <span className="shrink-0 font-medium text-foreground/80">
+                  Agent
+                </span>
+              )}
+              {session.device && (
+                <span
+                  className="inline-flex shrink-0 items-center gap-0.5"
+                  title={`Recorded on ${session.device}`}
+                >
+                  <Laptop size={11} />
+                  {session.device} ·
+                </span>
+              )}
+              {session.is_approval_review && (
+                <span className="inline-flex shrink-0 items-center gap-0.5">
+                  <ShieldCheck size={11} />
+                  Review
+                </span>
+              )}
+              {session.is_archived && (
+                <span className="shrink-0 rounded bg-muted px-1 text-[10px]">
+                  Archived
+                </span>
+              )}
+              <span className="min-w-0 truncate" title={session.cwd}>
+                {session.project?.name || style.label}
+              </span>
+              {session.user_message_count > 0 && (
+                <span className="shrink-0 tabular-nums text-muted-foreground/70">
+                  · {session.user_message_count}
+                  {session.counts_exact ? "" : "+"} prompt
+                  {session.user_message_count === 1 ? "" : "s"}
+                </span>
+              )}
+              {session.subagent_count > 0 && (
+                <span
+                  className="ml-auto flex shrink-0 items-center gap-0.5"
+                  title={`${session.subagent_count} agent runs`}
+                >
+                  <GitBranch size={11} />
+                  {session.subagent_count}
+                </span>
+              )}
+              {isOpen && !active && (
+                <span
+                  className={cn(
+                    "h-1.5 w-1.5 shrink-0 rounded-full bg-muted-foreground/70",
+                    session.subagent_count > 0 ? "" : "ml-auto",
+                  )}
+                  title="Open in a tab"
+                />
+              )}
+            </div>
+          </SidebarMenuButton>
+    </SidebarMenuItem>
+  );
+});
 
 function Empty({ children }: { children: ReactNode }) {
   return (

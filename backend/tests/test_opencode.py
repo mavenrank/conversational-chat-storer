@@ -35,9 +35,7 @@ def root(tmp_path: Path) -> Path:
     root.mkdir()
     conn = sqlite3.connect(root / "opencode.db")
     conn.executescript(SCHEMA)
-    conn.execute(
-        "INSERT INTO project VALUES ('p1','/home/me/app',NULL,'app',1,1,'[]')"
-    )
+    conn.execute("INSERT INTO project VALUES ('p1','/home/me/app',NULL,'app',1,1,'[]')")
     # One root session and one subagent child of it.
     conn.execute(
         "INSERT INTO session VALUES ('ses_root','p1',NULL,'s','/home/me/app',"
@@ -61,8 +59,14 @@ def _add_message(root: Path, msg_id: str, session: str, data: dict, parts: list[
     for index, part in enumerate(parts):
         conn.execute(
             "INSERT INTO part VALUES (?,?,?,?,?,?)",
-            (f"{msg_id}-p{index}", msg_id, session, 1770000000000 + index,
-             1770000000000 + index, json.dumps(part)),
+            (
+                f"{msg_id}-p{index}",
+                msg_id,
+                session,
+                1770000000000 + index,
+                1770000000000 + index,
+                json.dumps(part),
+            ),
         )
     conn.commit()
     conn.close()
@@ -103,14 +107,22 @@ def test_registry_hides_subagents_by_default(root: Path, tmp_path: Path):
 def test_step_finish_supplies_usage(root: Path):
     """Tokens and cost live on step-finish, which the TUI discarded."""
     _add_message(
-        root, "m1", "ses_root", {"role": "assistant", "modelID": "claude-sonnet"},
+        root,
+        "m1",
+        "ses_root",
+        {"role": "assistant", "modelID": "claude-sonnet"},
         [
             {"type": "text", "text": "Done."},
             {
                 "type": "step-finish",
                 "reason": "stop",
-                "tokens": {"total": 10019, "input": 599, "output": 55,
-                           "reasoning": 149, "cache": {"write": 0, "read": 9216}},
+                "tokens": {
+                    "total": 10019,
+                    "input": 599,
+                    "output": 55,
+                    "reasoning": 149,
+                    "cache": {"write": 0, "read": 9216},
+                },
                 "cost": 0.001893,
             },
         ],
@@ -128,17 +140,25 @@ def test_step_finish_supplies_usage(root: Path):
 
 def test_task_tool_links_child_session(root: Path):
     _add_message(
-        root, "m2", "ses_root", {"role": "assistant"},
-        [{
-            "type": "tool",
-            "tool": "task",
-            "callID": "call_1",
-            "state": {
-                "status": "completed",
-                "input": {"description": "Fetch docs", "subagent_type": "explore"},
-                "output": "task_id: ses_child (for resuming)\n\n<task_result>\nFound it.\n</task_result>",
-            },
-        }],
+        root,
+        "m2",
+        "ses_root",
+        {"role": "assistant"},
+        [
+            {
+                "type": "tool",
+                "tool": "task",
+                "callID": "call_1",
+                "state": {
+                    "status": "completed",
+                    "input": {"description": "Fetch docs", "subagent_type": "explore"},
+                    "output": (
+                        "task_id: ses_child (for resuming)\n\n"
+                        "<task_result>\nFound it.\n</task_result>"
+                    ),
+                },
+            }
+        ],
     )
     detail = OpenCodeAdapter(root).get_session("ses_root")
     assert detail is not None
@@ -151,7 +171,10 @@ def test_task_tool_links_child_session(root: Path):
 
 def test_synthetic_text_is_hidden(root: Path):
     _add_message(
-        root, "m3", "ses_root", {"role": "assistant"},
+        root,
+        "m3",
+        "ses_root",
+        {"role": "assistant"},
         [
             {"type": "text", "text": "Continue if you have next steps.", "synthetic": True},
             {"type": "text", "text": "Real answer."},
@@ -170,8 +193,11 @@ def test_synthetic_text_is_hidden(root: Path):
 
 def test_openai_caption_becomes_subject():
     block = parse_reasoning(
-        {"type": "reasoning", "text": "**Analyzing file operations**\n\nI need to run a task.",
-         "metadata": {"openai": {"itemId": "x"}}}
+        {
+            "type": "reasoning",
+            "text": "**Analyzing file operations**\n\nI need to run a task.",
+            "metadata": {"openai": {"itemId": "x"}},
+        }
     )
     assert isinstance(block, ThinkingBlock)
     assert block.subject == "Analyzing file operations"
@@ -186,9 +212,10 @@ def test_plain_reasoning_has_no_subject():
 
 def test_opaque_reasoning_is_dropped():
     """OpenAI/Copilot continuation chunks carry no text and must not render."""
-    assert parse_reasoning(
-        {"type": "reasoning", "text": "", "metadata": {"openai": {"itemId": "x"}}}
-    ) is None
+    assert (
+        parse_reasoning({"type": "reasoning", "text": "", "metadata": {"openai": {"itemId": "x"}}})
+        is None
+    )
 
 
 def test_step_finish_without_tokens():

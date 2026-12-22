@@ -70,17 +70,10 @@ export const api = {
     if (params.includeSubagents) query.set("include_subagents", "true");
     if (params.includeApprovalReviews)
       query.set("include_approval_reviews", "true");
-    // The server's default page holds only 200 chats. Keep fetching rather
-    // than silently dropping older history from the sidebar and its search.
-    const pageSize = 1000;
-    query.set("limit", String(pageSize));
-    const sessions = new Map<string, SessionSummary>();
-    for (let offset = 0; ; offset += pageSize) {
-      query.set("offset", String(offset));
-      const page = await get<SessionSummary[]>(`/api/sessions?${query}`);
-      page.forEach((session) => sessions.set(session.id, session));
-      if (page.length < pageSize) return [...sessions.values()];
-    }
+    // One request for the whole history: the server answers from its index,
+    // and an unchanged listing revalidates as a bodiless 304 via its ETag.
+    query.set("limit", "20000");
+    return get<SessionSummary[]>(`/api/sessions?${query}`);
   },
 
   session: (id: string) => get<SessionDetail>(`/api/sessions/${encodeURI(id)}`),

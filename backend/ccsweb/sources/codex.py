@@ -72,9 +72,22 @@ class CodexAdapter(SourceAdapter):
         return Path.home() / ".codex"
 
     def is_available(self) -> bool:
-        return any(
-            (self.root / d).is_dir() for d in ("sessions", "archived_sessions")
-        ) or history_db(self.root) is not None
+        return (
+            any((self.root / d).is_dir() for d in ("sessions", "archived_sessions"))
+            or history_db(self.root) is not None
+        )
+
+    def is_relevant(self, path: Path) -> bool:
+        # The root also holds busy logs and caches; only these feed the listing.
+        try:
+            parts = path.relative_to(self.root).parts
+        except ValueError:
+            return False
+        if not parts:
+            return False
+        if parts[0] in ("sessions", "archived_sessions"):
+            return path.name.startswith("rollout-")
+        return parts[0].startswith(("state_", "thread_history_", "session_index"))
 
     def _rollouts(self) -> list[Path]:
         return [
@@ -176,8 +189,14 @@ class CodexAdapter(SourceAdapter):
         return summaries
 
     def _finish(
-        self, native_id: str, summary: SessionSummary, meta: dict, row: dict, names: dict,
-        archived_path: bool, parents: dict,
+        self,
+        native_id: str,
+        summary: SessionSummary,
+        meta: dict,
+        row: dict,
+        names: dict,
+        archived_path: bool,
+        parents: dict,
     ) -> SessionSummary:
         child, parent = subagent_parent(meta, row)
         # Desktop records extended-length paths (\\?\C:\...); show the ordinary form.
@@ -203,9 +222,7 @@ class CodexAdapter(SourceAdapter):
             # Rollouts cannot prove a crashed/closed app is still running forever.
             now = datetime.now(UTC).replace(tzinfo=None)
             if not summary.status_updated_at or not (
-                -timedelta(seconds=30)
-                <= now - summary.status_updated_at
-                <= timedelta(minutes=10)
+                -timedelta(seconds=30) <= now - summary.status_updated_at <= timedelta(minutes=10)
             ):
                 summary.run_status = "unknown"
         # Real forks remain independent visible conversations.

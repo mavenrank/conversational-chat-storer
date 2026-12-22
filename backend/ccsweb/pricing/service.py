@@ -5,9 +5,10 @@ from __future__ import annotations
 import json
 import logging
 import os
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
-from threading import RLock, Thread
+from threading import RLock, Thread, Timer
 from time import monotonic
 
 from ccsweb.models import SessionSummary
@@ -25,7 +26,7 @@ from ccsweb.sources.codex_history import SEPARATOR as CODEX_HISTORY
 logger = logging.getLogger(__name__)
 
 
-CACHE_VERSION = 2
+CACHE_VERSION = 3
 
 
 class CostService:
@@ -39,9 +40,13 @@ class CostService:
     def __init__(self, registry: Registry, cache_path: Path | None = None) -> None:
         self.registry = registry
         self.cache_path = cache_path
+        #: Called after each completed pass, so listeners can announce new totals.
+        self.on_done: Callable[[], None] | None = None
         self._lock = RLock()
         self._running = False
-        self._last_refresh = -30.0
+        self._pending = False
+        self._timer: Timer | None = None
+        self._last_refresh = float("-inf")
         self._cache: dict[str, tuple[tuple, CostEstimate]] = {}
         self._remote: dict[str, CostEstimate] = {}
         self._stats: dict = {}
@@ -84,14 +89,37 @@ class CostService:
         except OSError:
             logger.warning("Could not save the cost cache", exc_info=True)
 
-    def snapshot(self, force: bool = False) -> dict:
+    #: A live chat changes every few seconds; reprice at most this often.
+    min_gap_seconds = 15.0
+
+    def refresh(self, now: bool = False) -> None:
+        """Reprice soon; a request during a pass queues exactly one more pass."""
         with self._lock:
-            if not self._running and (force or monotonic() - self._last_refresh >= 30):
-                self._running = True
-                self._last_refresh = monotonic()
-                self._error = None
-                self._stats = {**self._stats, "processed_sessions": 0}
-                Thread(target=self._refresh, name="ccs-costs", daemon=True).start()
+            if self._running:
+                self._pending = True
+                return
+            wait = self.min_gap_seconds - (monotonic() - self._last_refresh)
+            if not now and wait > 0:
+                if self._timer is None:
+                    self._timer = Timer(wait, self._timed_refresh)
+                    self._timer.daemon = True
+                    self._timer.start()
+                return
+            self._running = True
+            self._last_refresh = monotonic()
+            self._error = None
+            self._stats = {**self._stats, "processed_sessions": 0}
+            Thread(target=self._refresh, name="ccs-costs", daemon=True).start()
+
+    def _timed_refresh(self) -> None:
+        with self._lock:
+            self._timer = None
+        self.refresh(now=True)
+
+    def snapshot(self, force: bool = False) -> dict:
+        if force or monotonic() - self._last_refresh >= 300:
+            self.refresh(now=force)
+        with self._lock:
             return {
                 "recorded_usd": 0.0,
                 "estimated_usd": None,
@@ -129,14 +157,22 @@ class CostService:
 
     @staticmethod
     def _raw_signature(session: SessionSummary) -> tuple:
+        if session.source not in {"codex", "claude", "gemini"}:
+            # One shared database (OpenCode) changes on every write anywhere, so its
+            # file stamp says nothing about this chat; the chat's own figures do.
+            return (
+                session.source_path,
+                str(session.updated_at),
+                session.message_count,
+                tuple(session.models),
+                session.usage.model_dump_json(),
+            )
         try:
             stat = Path(session.source_path).stat()
             file = (stat.st_mtime_ns, stat.st_size)
         except OSError:
             file = ()
-        if session.source in {"codex", "claude", "gemini"}:
-            return session.source_path, file
-        return (session.source_path, file, tuple(session.models), session.usage.model_dump_json())
+        return session.source_path, file
 
     def _refresh(self) -> None:
         try:
@@ -148,6 +184,11 @@ class CostService:
         finally:
             with self._lock:
                 self._running = False
+                again, self._pending = self._pending, False
+            if self.on_done:
+                self.on_done()
+            if again:
+                self.refresh()  # respects the gap, so a busy chat is priced every 15 s
 
     def _calculate(self) -> None:
         sessions = self.registry.list_sessions(
@@ -246,4 +287,3 @@ def _freeze(value):
     if isinstance(value, (list, tuple)):
         return tuple(_freeze(v) for v in value)
     return value
-

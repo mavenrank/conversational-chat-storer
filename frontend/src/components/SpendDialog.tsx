@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Plus, Trash2, Wallet, X } from "lucide-react";
+import { queries } from "@/lib/queries";
 import { api } from "@/lib/api";
 import type { SpendReport, Subscription } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -54,10 +55,7 @@ export function SpendDialog() {
 
 function SpendBody() {
   const client = useQueryClient();
-  const { data, isLoading, error } = useQuery({
-    queryKey: ["spend"],
-    queryFn: api.spend,
-  });
+  const { data, isLoading, error } = useQuery(queries.spend());
   const [draft, setDraft] = useState<Subscription[] | null>(null);
   useEffect(() => {
     if (data && draft === null) setDraft(data.ledger.subscriptions);
@@ -65,7 +63,7 @@ function SpendBody() {
   const save = useMutation({
     mutationFn: api.saveSubscriptions,
     onSuccess: (report) => {
-      client.setQueryData(["spend"], report);
+      client.setQueryData(queries.spend().queryKey, report);
       setDraft(report.ledger.subscriptions);
     },
   });

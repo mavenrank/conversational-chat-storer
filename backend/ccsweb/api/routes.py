@@ -13,13 +13,22 @@ Endpoints:
 
 from __future__ import annotations
 
-from fastapi import APIRouter, HTTPException, Query
-from fastapi.responses import PlainTextResponse
-from pydantic import BaseModel
+import asyncio
+import json
+import secrets
+import threading
+from collections import OrderedDict
+from collections.abc import Callable
+from time import monotonic
+
+from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi.responses import PlainTextResponse, Response, StreamingResponse
+from pydantic import BaseModel, TypeAdapter
 
 from ccsweb.archive import Archive, ArchiveResult
 from ccsweb.config import device_name, get_settings
 from ccsweb.export.markdown import session_to_markdown
+from ccsweb.index import Indexer
 from ccsweb.lazy import elide_session, locate_block
 from ccsweb.models import Block, SessionDetail, SessionSummary, Usage
 from ccsweb.peers import PeerUnavailable
@@ -30,10 +39,50 @@ from ccsweb.search import SearchHit, search_sessions
 router = APIRouter(prefix="/api")
 
 _registry = Registry.from_settings()
-_costs = CostService(
-    _registry, cache_path=get_settings().archive_root.parent / "cost-cache.json"
-)
+_costs = CostService(_registry, cache_path=get_settings().archive_root.parent / "cost-cache.json")
 _archive = Archive(get_settings().archive_root)
+_indexer = Indexer(_registry.index, _registry)
+_indexer.on_change = lambda _ids: _costs.refresh()
+_costs.on_done = _registry.index.touch
+
+
+def start_background() -> None:
+    """Index and price in the background; requests only read the results."""
+    _indexer.start()
+    _costs.refresh()
+
+
+def stop_background() -> None:
+    _indexer.stop()
+
+
+# Responses are built once per index version and query, then served as bytes;
+# an unchanged listing answers a revalidation with 304 and no body at all.
+_SUMMARIES = TypeAdapter(list[SessionSummary])
+_responses: OrderedDict[tuple, tuple[int, bytes]] = OrderedDict()
+_responses_lock = threading.Lock()
+#: Versions restart with the process; the boot id keeps old ETags from matching.
+_BOOT = secrets.token_hex(3)
+
+
+def _versioned(request: Request, key: tuple, build: Callable[[], bytes]) -> Response:
+    version = _registry.index.version
+    etag = f'W/"{_BOOT}.{version}.{abs(hash(key)) % 10**8}"'
+    headers = {"ETag": etag, "Cache-Control": "no-cache"}
+    if request.headers.get("if-none-match") == etag:
+        return Response(status_code=304, headers=headers)
+    with _responses_lock:
+        hit = _responses.get(key)
+    if hit and hit[0] == version:
+        body = hit[1]
+    else:
+        body = build()
+        with _responses_lock:
+            _responses[key] = version, body
+            _responses.move_to_end(key)
+            while len(_responses) > 24:
+                _responses.popitem(last=False)
+    return Response(body, media_type="application/json", headers=headers)
 
 
 class SourceOut(BaseModel):
@@ -83,28 +132,82 @@ def list_sources() -> list[SourceOut]:
 
 @router.get("/sessions", response_model=list[SessionSummary])
 def list_sessions(
+    request: Request,
     source: list[str] | None = Query(default=None),
     include_subagents: bool = Query(default=False),
     include_approval_reviews: bool = Query(default=False),
     include_forks: bool = Query(default=False),
-    limit: int = Query(default=200, ge=1, le=5000),
+    limit: int = Query(default=200, ge=1, le=20000),
     offset: int = Query(default=0, ge=0),
     with_costs: bool = Query(default=False),
     local_only: bool = Query(default=False),
-) -> list[SessionSummary]:
-    """``local_only`` and ``with_costs`` serve another machine merging this one."""
-    sessions = _registry.list_sessions(
-        sources=source,
-        include_subagents=include_subagents,
-        include_approval_reviews=include_approval_reviews,
-        include_forks=include_forks,
-        include_peers=not local_only,
-    )[offset : offset + limit]
-    if with_costs:
-        for session in sessions:
-            if session.device is None:
-                session.cost_estimate = _costs.session(session)
-    return sessions
+) -> Response:
+    """``local_only`` and ``with_costs`` serve another machine indexing this one."""
+
+    def build() -> bytes:
+        sessions = _registry.list_sessions(
+            sources=source,
+            include_subagents=include_subagents,
+            include_approval_reviews=include_approval_reviews,
+            include_forks=include_forks,
+            include_peers=not local_only,
+        )[offset : offset + limit]
+        if with_costs:
+            # Index rows are shared; priced copies are made for this response only.
+            sessions = [
+                s if s.device else s.model_copy(update={"cost_estimate": _costs.session(s)})
+                for s in sessions
+            ]
+        return _SUMMARIES.dump_json(sessions)
+
+    key = (
+        "sessions",
+        tuple(source or ()),
+        include_subagents,
+        include_approval_reviews,
+        include_forks,
+        limit,
+        offset,
+        with_costs,
+        local_only,
+    )
+    return _versioned(request, key, build)
+
+
+@router.get("/events")
+async def events(request: Request) -> StreamingResponse:
+    """Server-sent events: one ``index`` event whenever anything listed changes.
+
+    The browser refetches only what an event names, so nothing polls. The first
+    event after (re)connecting carries ``changed: null``, meaning "refetch all".
+    """
+
+    async def stream():
+        seen: int | None = None
+        last_sent = monotonic()
+        yield "retry: 3000\n\n"
+        while not await request.is_disconnected():
+            index = _registry.index
+            version = index.version
+            if version != seen:
+                changed = None if seen is None else index.changes_since(seen)
+                payload = {
+                    "version": version,
+                    "changed": changed,
+                    "indexing": not _indexer.initial_done.is_set(),
+                }
+                yield f"event: index\ndata: {json.dumps(payload)}\n\n"
+                seen, last_sent = version, monotonic()
+            elif monotonic() - last_sent >= 15:
+                yield ": keep-alive\n\n"
+                last_sent = monotonic()
+            await asyncio.sleep(0.5)
+
+    return StreamingResponse(
+        stream(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
 
 
 class DeviceOut(BaseModel):
@@ -119,8 +222,7 @@ class DeviceOut(BaseModel):
 
 @router.get("/devices", response_model=list[DeviceOut])
 def list_devices() -> list[DeviceOut]:
-    local = DeviceOut(name=device_name(), local=True)
-    local.session_count = len(_registry.list_sessions(include_peers=False))
+    local = DeviceOut(name=device_name(), local=True, session_count=_registry.index.count())
     return [local, *(DeviceOut(**vars(peer.status())) for peer in _registry.peers)]
 
 
@@ -168,7 +270,11 @@ def search(
 
 
 @router.get("/stats", response_model=StatsOut)
-def stats() -> StatsOut:
+def stats(request: Request) -> Response:
+    return _versioned(request, ("stats",), lambda: _stats().model_dump_json().encode())
+
+
+def _stats() -> StatsOut:
     # Session *count* is of real conversations, so subagents stay excluded.
     sessions = _registry.list_sessions()
     # Usage must include them: a subagent run costs real money, and omitting it
