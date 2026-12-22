@@ -11,6 +11,8 @@ import type {
   Stats,
   CostStats,
   DeviceStatus,
+  SpendReport,
+  Subscription,
 } from "./types";
 
 /** Carries the HTTP status so views can tell "gone" apart from "failed". */
@@ -44,6 +46,17 @@ async function get<T>(path: string): Promise<T> {
 export const api = {
   sources: () => get<SourceStatus[]>("/api/sources"),
   devices: () => get<DeviceStatus[]>("/api/devices"),
+  spend: () => get<SpendReport>("/api/spend"),
+  saveSubscriptions: async (subscriptions: Subscription[]) => {
+    const response = await fetch("/api/spend/subscriptions", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(subscriptions),
+    });
+    if (!response.ok)
+      throw new ApiError(response.status, await response.text());
+    return (await response.json()) as SpendReport;
+  },
 
   sessions: async (
     params: {

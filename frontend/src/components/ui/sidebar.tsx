@@ -107,7 +107,7 @@ export function Sidebar({ children }: { children: ReactNode }) {
                 )
                 ?.focus();
             }}
-            className="fixed inset-y-0 left-0 z-50 flex w-[min(330px,calc(100vw-40px))] flex-col border-r border-border bg-sidebar shadow-xl outline-none"
+            className="fixed inset-y-0 left-0 z-50 flex w-[min(330px,calc(100vw/1.3-40px))] flex-col border-r border-border bg-sidebar shadow-xl outline-none"
           >
             <div className="flex h-12 shrink-0 items-center justify-between border-b border-border px-3">
               <Dialog.Title className="text-sm font-semibold">

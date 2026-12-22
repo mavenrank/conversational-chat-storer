@@ -229,3 +229,31 @@ export interface DeviceStatus {
   last_seen: string | null;
   error: string | null;
 }
+
+export interface Subscription {
+  provider: string;
+  plan: string;
+  start: string;
+  end: string;
+  monthly_amount: number | null;
+  currency: string;
+  confirmed: boolean;
+  note: string;
+}
+
+export interface SpendMonth {
+  month: string;
+  paid: Record<string, number>;
+  unknown_paid: string[];
+  api_value_usd: number;
+  api_value_by_provider: Record<string, number>;
+  chats_by_provider: Record<string, number>;
+}
+
+export interface SpendReport {
+  ledger: { subscriptions: Subscription[]; source: "saved" | "inferred" };
+  months: SpendMonth[];
+  total_paid: Record<string, number>;
+  total_api_value_usd: number;
+  months_missing_amounts: number;
+}

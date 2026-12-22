@@ -126,3 +126,12 @@ def test_allowed_tailnet_device_needs_no_token(monkeypatch):
     app = create_app()
     assert TestClient(app, client=("100.104.186.2", 5000)).get("/health").status_code == 200
     assert TestClient(app, client=("100.69.94.80", 5000)).get("/health").status_code == 401
+
+
+def test_other_machines_cannot_write(monkeypatch):
+    from ccsweb.api.app import create_app
+
+    monkeypatch.setenv("CCSWEB_ALLOW_FROM", "100.104.186.2")
+    client = TestClient(create_app(), client=("100.104.186.2", 5000))
+    assert client.post("/api/costs/refresh").status_code == 405
+    assert client.post("/api/archive/run").status_code == 405

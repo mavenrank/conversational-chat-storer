@@ -13,6 +13,7 @@ import { api } from "@/lib/api";
 import { formatBytes, formatTokens } from "@/lib/format";
 import { Button } from "./ui/button";
 import { SidebarTrigger } from "./ui/sidebar";
+import { SpendDialog } from "./SpendDialog";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
 
 type NavProps = {
@@ -108,6 +109,7 @@ export function TopNav(props: NavProps) {
           {stats?.message_count.toLocaleString() ?? "0"}
           {stats && !stats.message_count_is_complete && "+"}
         </span>
+        <SpendDialog />
         <ArchiveButton />
         <Button
           variant="ghost"
@@ -151,7 +153,7 @@ function SettingsDialog({
       </Dialog.Trigger>
       <Dialog.Portal>
         <Dialog.Overlay className="fixed inset-0 z-50 bg-black/55 backdrop-blur-[2px]" />
-        <Dialog.Content className="fixed left-1/2 top-1/2 z-50 max-h-[85dvh] w-[calc(100vw-32px)] max-w-md -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-xl border border-border bg-background p-5 shadow-2xl outline-none">
+        <Dialog.Content className="fixed left-1/2 top-1/2 z-50 max-h-[calc(85dvh/1.3)] w-[calc(100vw/1.3-32px)] max-w-md -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-xl border border-border bg-background p-5 shadow-2xl outline-none">
           <div className="flex items-center justify-between">
             <Dialog.Title className="text-base font-semibold">
               Settings

@@ -217,6 +217,44 @@ def costs() -> dict:
     return _costs.snapshot()
 
 
+def _ledger_path():
+    return get_settings().archive_root.parent / "subscriptions.json"
+
+
+def _spend_report() -> dict:
+    from datetime import date
+
+    from ccsweb import spend
+
+    sessions = _registry.list_sessions(include_subagents=True, include_approval_reviews=True)
+    priced = []
+    for session in sessions:
+        usd = session.usage.cost_usd
+        if usd is None:
+            estimate = _costs.session(session)
+            usd = estimate.estimated_usd if estimate else None
+        priced.append((session, usd))
+    return spend.report(spend.load(_ledger_path()), priced, date.today())
+
+
+@router.get("/spend")
+def get_spend() -> dict:
+    """Subscriptions paid next to the API-equivalent value of the same usage."""
+    return _spend_report()
+
+
+@router.put("/spend/subscriptions")
+def put_subscriptions(subscriptions: list[dict]) -> dict:
+    from ccsweb import spend
+
+    try:
+        parsed = [spend.Subscription.model_validate(s) for s in subscriptions]
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    spend.save(_ledger_path(), parsed)
+    return _spend_report()
+
+
 @router.post("/costs/refresh")
 def refresh_costs() -> dict:
     """Re-read local usage immediately; concurrent refresh requests share one worker."""

@@ -40,7 +40,7 @@ def create_app() -> FastAPI:
         CORSMiddleware,
         allow_origins=settings.cors_origins,
         allow_credentials=False,
-        allow_methods=["GET", "POST"],
+        allow_methods=["GET", "POST", "PUT"],
         allow_headers=["*"],
     )
     app.include_router(router)
@@ -50,6 +50,9 @@ def create_app() -> FastAPI:
         # Chat history is private: anything not on this machine must be an
         # allowed tailnet device or present the shared token.
         host = request.client.host if request.client else None
+        if not _loopback(host) and request.method not in ("GET", "HEAD", "OPTIONS"):
+            # Other machines only read; archiving and repricing stay local.
+            return JSONResponse({"detail": "read-only for other machines"}, status_code=405)
         if not _loopback(host) and host not in allowed_clients():
             token = access_token()
             sent = request.headers.get("authorization", "").removeprefix("Bearer ").strip()
