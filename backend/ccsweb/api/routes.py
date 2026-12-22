@@ -22,6 +22,7 @@ from ccsweb.config import device_name, get_settings
 from ccsweb.export.markdown import session_to_markdown
 from ccsweb.lazy import elide_session, locate_block
 from ccsweb.models import Block, SessionDetail, SessionSummary, Usage
+from ccsweb.peers import PeerUnavailable
 from ccsweb.pricing.service import CostService
 from ccsweb.registry import Registry, SourceStatus
 from ccsweb.search import SearchHit, search_sessions
@@ -145,7 +146,10 @@ def get_markdown(session_id: str) -> str:
 
 @router.get("/sessions/{session_id:path}", response_model=SessionDetail)
 def get_session(session_id: str, full: bool = Query(default=False)) -> SessionDetail:
-    session = _registry.get_session(session_id)
+    try:
+        session = _registry.get_session(session_id)
+    except PeerUnavailable as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
     if session is None:
         raise HTTPException(status_code=404, detail="session not found")
     session.cost_estimate = _costs.session(session)

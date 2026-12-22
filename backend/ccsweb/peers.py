@@ -51,6 +51,10 @@ def split_peer_id(value: str) -> tuple[str, str] | None:
     return device, rest
 
 
+class PeerUnavailable(RuntimeError):
+    """The machine holding a transcript could not be reached."""
+
+
 @dataclass
 class PeerStatus:
     name: str
@@ -67,13 +71,16 @@ class Peer:
     url: str
     token: str = ""
     list_ttl_seconds: float = 20
-    timeout_seconds: float = 8
+    #: A cold listing on a slow machine can take a while; it runs off the hot path.
+    timeout_seconds: float = 60
+    first_wait_seconds: float = 3
     _lock: threading.Lock = field(default_factory=threading.Lock, init=False, repr=False)
     _listing: tuple[float, list[SessionSummary]] | None = field(default=None, init=False)
     _details: OrderedDict[str, tuple[str, SessionDetail]] = field(
         default_factory=OrderedDict, init=False
     )
     _status: PeerStatus | None = field(default=None, init=False)
+    _refresher: threading.Thread | None = field(default=None, init=False, repr=False)
 
     def __post_init__(self) -> None:
         self.url = self.url.rstrip("/")
@@ -92,39 +99,55 @@ class Peer:
     # Listing ----------------------------------------------------------------
 
     def list_sessions(self) -> list[SessionSummary]:
+        """The latest listing, never waiting on the network for long.
+
+        A sleeping laptop must not stall the sidebar, so stale listings are
+        refreshed on a background thread. Only the very first request waits,
+        briefly, so a quick peer shows up on the first page load.
+        """
         with self._lock:
-            if self._listing and monotonic() - self._listing[0] < self.list_ttl_seconds:
-                return self._listing[1]
-            try:
-                raw = self._get(
-                    "/api/sessions",
-                    {
-                        "include_subagents": "true",
-                        "include_approval_reviews": "true",
-                        "include_forks": "true",
-                        "with_costs": "true",
-                        "local_only": "true",
-                        "limit": 2000,
-                    },
+            fresh = self._listing and monotonic() - self._listing[0] < self.list_ttl_seconds
+            if not fresh and (self._refresher is None or not self._refresher.is_alive()):
+                self._refresher = threading.Thread(
+                    target=self.refresh, name=f"peer-{self.name}", daemon=True
                 )
-                sessions = [self._localize(SessionSummary.model_validate(s)) for s in raw]
-                self._listing = monotonic(), sessions
-                self._status.online = True
-                self._status.error = None
-                self._status.session_count = sum(
-                    not (s.is_subagent or s.is_approval_review or s.is_fork) for s in sessions
-                )
-                self._status.last_seen = datetime.now(UTC).isoformat()
-                return sessions
-            except (OSError, ValueError, urllib.error.URLError) as exc:
+                self._refresher.start()
+            first = self._listing is None
+            refresher = self._refresher
+        if first and refresher is not None:
+            refresher.join(self.first_wait_seconds)
+        with self._lock:
+            return self._listing[1] if self._listing else []
+
+    def refresh(self) -> None:
+        try:
+            raw = self._get(
+                "/api/sessions",
+                {
+                    "include_subagents": "true",
+                    "include_approval_reviews": "true",
+                    "include_forks": "true",
+                    "with_costs": "true",
+                    "local_only": "true",
+                    "limit": 5000,
+                },
+            )
+            sessions = [self._localize(SessionSummary.model_validate(s)) for s in raw]
+        except (OSError, ValueError, urllib.error.URLError) as exc:
+            with self._lock:
                 self._status.online = False
                 self._status.error = _describe(exc)
-                if self._listing:
-                    # Keep showing the last listing; retry after the TTL.
-                    self._listing = monotonic(), self._listing[1]
-                    return self._listing[1]
-                self._listing = monotonic(), []
-                return []
+                # Keep the last listing visible; retry after the TTL.
+                self._listing = monotonic(), self._listing[1] if self._listing else []
+            return
+        with self._lock:
+            self._listing = monotonic(), sessions
+            self._status.online = True
+            self._status.error = None
+            self._status.session_count = sum(
+                not (s.is_subagent or s.is_approval_review or s.is_fork) for s in sessions
+            )
+            self._status.last_seen = datetime.now(UTC).isoformat()
 
     def status(self) -> PeerStatus:
         self.list_sessions()
@@ -150,7 +173,9 @@ class Peer:
         except urllib.error.HTTPError as exc:
             if exc.code == 404:
                 return None
-            raise
+            raise PeerUnavailable(f"{self.name}: {_describe(exc)}") from exc
+        except (OSError, ValueError) as exc:
+            raise PeerUnavailable(f"{self.name} is offline or not running CCS") from exc
         detail = self._localize(SessionDetail.model_validate(raw))
         for message in detail.messages:
             for block in message.blocks:
