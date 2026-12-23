@@ -8,6 +8,7 @@ import {
   createRootRoute,
   createRoute,
   createRouter,
+  redirect,
 } from "@tanstack/react-router";
 import { Shell } from "./App";
 import { HomePage } from "./pages/HomePage";
@@ -17,6 +18,8 @@ import { ProjectPage, ProjectsPage } from "./pages/ProjectsPage";
 import { MachinePage, MachinesPage } from "./pages/MachinesPage";
 import { AgentRunPage, AgentsPage } from "./pages/AgentsPage";
 import { SearchPage, validateSearchPage } from "./pages/SearchPage";
+import { SpendPage } from "./pages/SpendPage";
+import { SettingsPage } from "./pages/SettingsPage";
 import type { ChatSearch } from "./lib/navigation";
 
 const rootRoute = createRootRoute({ component: Shell });
@@ -90,8 +93,28 @@ const searchRoute = createRoute({
   component: SearchPage,
 });
 
+const spendRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/spend",
+  component: SpendPage,
+});
+
+const settingsIndexRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/settings",
+  beforeLoad: () => {
+    throw redirect({ to: "/settings/$section", params: { section: "general" } });
+  },
+});
+
+const settingsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/settings/$section",
+  component: SettingsPage,
+});
+
 export const router = createRouter({
-  routeTree: rootRoute.addChildren([homeRoute, chatRoute, statsRoute, projectsRoute, projectRoute, machinesRoute, machineRoute, agentsRoute, agentRunRoute, searchRoute]),
+  routeTree: rootRoute.addChildren([homeRoute, chatRoute, statsRoute, projectsRoute, projectRoute, machinesRoute, machineRoute, agentsRoute, agentRunRoute, searchRoute, spendRoute, settingsIndexRoute, settingsRoute]),
   defaultPreload: "intent",
 });
 

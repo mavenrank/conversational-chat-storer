@@ -117,3 +117,17 @@ def test_search_route_groups_orders_and_hides_reviews(tmp_path, monkeypatch):
     ]
     found = client.get("/api/search?q=slider&chat=claude:new").json()["results"]
     assert [r["session"]["id"] for r in found] == ["claude:new"]
+
+
+def test_search_status_reports_size(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from ccsweb.api import routes
+    from ccsweb.api.app import create_app
+
+    index = SearchIndex(tmp_path / "s.sqlite")
+    index.put("claude:a", "h", [(0, "prompt", "hello there")])
+    monkeypatch.setattr(routes, "_search", index)
+    body = TestClient(create_app(), client=("127.0.0.1", 50000)).get("/api/search/status").json()
+    assert body["size_bytes"] > 0
+    assert body["ready"] is False

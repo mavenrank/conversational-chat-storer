@@ -210,6 +210,15 @@ class SearchIndex:
 
     # -- reading ------------------------------------------------------------
 
+    def size_bytes(self) -> int:
+        """The database and its write-ahead log."""
+        total = 0
+        for suffix in ("", "-wal"):
+            path = self.path.with_name(self.path.name + suffix)
+            if path.is_file():
+                total += path.stat().st_size
+        return total
+
     def search(
         self,
         text: str,

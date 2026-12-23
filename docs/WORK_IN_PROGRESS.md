@@ -1,5 +1,39 @@
 # History and UI work
 
+## December 23, 2026 — hub plan, steps 6 to 15
+
+- **Long chats.** Turns render in a virtualized list (`@legendapp/list`) that
+  holds position while older pages load; a minimap jumps to any turn, and
+  `?turn=N` opens a chat at a turn.
+- **Instant reloads.** The query cache persists to IndexedDB, so the history
+  list and the last chats viewed paint from disk; one shared SSE stream
+  revalidates them and unchanged data returns as 304s. An open chat follows a
+  running agent by tailing only the new turns.
+- **Families and activity.** Subagents, T3 Code delegations, approval reviews
+  and forks are linked into a family (`links.py`, read-only T3 projection
+  tables via `t3state.py`). Each chat shows what it is doing now: working,
+  waiting on tasks, waiting on you, delegated, idle, settled, stalled.
+- **Pages.** Overview (today against the 7-day average, a 26-week heatmap,
+  busiest projects), Statistics (one measure over time split by tool, model,
+  machine, client or project; every chart has a table view), Projects (Delta
+  projects plus untracked folders), Machines (health, backup coverage,
+  versions, per-machine poll settings with write-only tokens), Agents (runs
+  that started other agents, as swimlanes with idle gaps folded). Project and
+  Delta-derived data answers loopback callers only.
+- **Search.** A trigram FTS5 index over every backup (prompts, answers,
+  commands, paths, agent tasks) in `~/.ccsweb/search.sqlite`, updated as
+  backups change. On 2,133 chats it is 455 MB and answers in 0.1–0.2 s.
+  `/search` groups matches by chat and opens the matched turn; approval
+  reviews are left out unless asked for, since they quote the chat they
+  review. Ctrl+K jumps to a chat by title or to a page; Ctrl+F finds within the
+  open chat (the list only renders what is on screen, so browser find can't).
+- **Spending and settings** are pages now: `/spend`, and
+  `/settings/{general,appearance,sources,machines,data}`. Data shows backups,
+  the search index and pricing.
+- **Installable.** `vite-plugin-pwa` makes CCS an installable app with an
+  offline shell. The service worker precaches only built files; `/api` is never
+  cached.
+
 ## December 23, 2026 — hub plan, steps 1 to 5 (docs/HUB_PLAN.md §6)
 
 - **Quick wins.** Responses over 1 KB are gzipped (200 listing rows: 246 KB to

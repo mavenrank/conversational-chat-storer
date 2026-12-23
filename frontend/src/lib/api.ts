@@ -5,6 +5,7 @@ import type {
   Block,
   SearchParams,
   SearchResponse,
+  SearchStatus,
   SessionDetail,
   SessionSummary,
   SourceStatus,
@@ -142,6 +143,7 @@ export const api = {
     return get<SearchResponse>(`/api/search?${query}`, signal);
   },
 
+  searchStatus: () => get<SearchStatus>("/api/search/status"),
   stats: () => get<Stats>("/api/stats"),
   timeseries: (params: {
     by: StatsBy;

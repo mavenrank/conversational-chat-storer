@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
-import * as Dialog from "@radix-ui/react-dialog";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Plus, Trash2, Wallet, X } from "lucide-react";
+import { Plus, Trash2 } from "lucide-react";
 import { queries } from "@/lib/queries";
 import { api } from "@/lib/api";
 import type { SpendReport, Subscription } from "@/lib/types";
@@ -13,47 +12,7 @@ import { Button } from "./ui/button";
  * have cost at API prices. Payments come only from the ledger the user edits;
  * plans inferred from history arrive unconfirmed and without amounts.
  */
-export function SpendDialog() {
-  const [open, setOpen] = useState(false);
-  return (
-    <Dialog.Root open={open} onOpenChange={setOpen}>
-      <Dialog.Trigger asChild>
-        <Button
-          variant="ghost"
-          size="icon"
-          aria-label="Spending"
-          title="What you paid vs API value"
-        >
-          <Wallet size={16} />
-        </Button>
-      </Dialog.Trigger>
-      <Dialog.Portal>
-        <Dialog.Overlay className="fixed inset-0 z-50 bg-black/55 backdrop-blur-[2px]" />
-        <Dialog.Content className="fixed left-1/2 top-1/2 z-50 flex max-h-[88dvh] w-[calc(100vw-2rem)] max-w-3xl -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-xl border border-border bg-background shadow-2xl outline-none">
-          <div className="flex items-start justify-between gap-4 border-b border-border px-5 py-4">
-            <div>
-              <Dialog.Title className="text-base font-semibold">
-                Spending
-              </Dialog.Title>
-              <Dialog.Description className="mt-0.5 text-[0.8125rem] text-muted-foreground">
-                Subscriptions you paid, next to what the same usage would cost
-                at API prices.
-              </Dialog.Description>
-            </div>
-            <Dialog.Close asChild>
-              <Button variant="ghost" size="icon" aria-label="Close">
-                <X size={16} />
-              </Button>
-            </Dialog.Close>
-          </div>
-          {open && <SpendBody />}
-        </Dialog.Content>
-      </Dialog.Portal>
-    </Dialog.Root>
-  );
-}
-
-function SpendBody() {
+export function SpendBody() {
   const client = useQueryClient();
   const { data, isLoading, error } = useQuery(queries.spend());
   const [draft, setDraft] = useState<Subscription[] | null>(null);
@@ -74,11 +33,11 @@ function SpendBody() {
 
   if (isLoading || !data || !draft)
     return (
-      <div className="p-5 text-[0.8125rem] text-muted-foreground">Loading…</div>
+      <div className="text-[0.8125rem] text-muted-foreground">Loading…</div>
     );
   if (error)
     return (
-      <div className="p-5 text-[0.8125rem] text-destructive">
+      <div className="text-[0.8125rem] text-destructive">
         Could not load spending.
       </div>
     );
@@ -87,7 +46,7 @@ function SpendBody() {
     setDraft(draft.map((s, i) => (i === index ? { ...s, ...patch } : s)));
 
   return (
-    <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
+    <div>
       <Totals report={data} />
 
       <section className="mt-5">

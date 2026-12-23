@@ -225,6 +225,12 @@ export interface SearchResponse {
   truncated: boolean;
 }
 
+export interface SearchStatus {
+  ready: boolean;
+  progress: [number, number];
+  size_bytes: number;
+}
+
 export interface SearchParams {
   q: string;
   source?: string[];

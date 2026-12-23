@@ -111,6 +111,12 @@ export const queries = {
       // While the index is still building, check back for more results.
       refetchInterval: (query) => (query.state.data && !query.state.data.ready ? 5000 : false),
     }),
+  searchStatus: () =>
+    queryOptions({
+      queryKey: ["search", "status"],
+      queryFn: api.searchStatus,
+      refetchInterval: (query) => (query.state.data && !query.state.data.ready ? 5000 : false),
+    }),
   delta: () => queryOptions({ queryKey: ["delta"], queryFn: api.delta }),
   costs: () =>
     queryOptions({

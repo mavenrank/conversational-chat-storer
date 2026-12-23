@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hmac
+import mimetypes
 from contextlib import asynccontextmanager
 from functools import cache
 from ipaddress import ip_address
@@ -108,6 +109,8 @@ def _serve_web_app(app: FastAPI, root: Path) -> None:
     ``index.html`` and the app's router takes over.
     """
     root = root.resolve()
+    # Windows' registry may not know this one; browsers expect it for the PWA manifest.
+    mimetypes.add_type("application/manifest+json", ".webmanifest")
 
     @app.get("/{path:path}", include_in_schema=False)
     def web_app(path: str):

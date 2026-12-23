@@ -771,6 +771,20 @@ class SearchOut(BaseModel):
     truncated: bool = False
 
 
+class SearchStatusOut(BaseModel):
+    ready: bool
+    progress: tuple[int, int]
+    size_bytes: int
+
+
+@router.get("/search/status", response_model=SearchStatusOut)
+def search_status() -> SearchStatusOut:
+    """How far the search index has got, and its size on disk."""
+    return SearchStatusOut(
+        ready=_search.ready, progress=_search.progress, size_bytes=_search.size_bytes()
+    )
+
+
 @router.get("/search", response_model=SearchOut)
 def search(
     q: str = Query(min_length=2, max_length=200),

@@ -130,14 +130,6 @@ function ShellContent() {
         onThemeToggle={() =>
           setPrefs({ theme: theme === "dark" ? "light" : "dark" })
         }
-        includeSubagents={includeSubagents}
-        onIncludeSubagentsChange={(value) =>
-          setPrefs({ includeSubagents: value })
-        }
-        showApprovalReviews={showApprovalReviews}
-        onShowApprovalReviewsChange={(value) =>
-          setPrefs({ showApprovalReviews: value })
-        }
       />
 
       <CommandPalette sessions={sessions ?? EMPTY} />

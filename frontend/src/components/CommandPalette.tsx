@@ -17,6 +17,8 @@ const PAGES = [
   { to: "/machines", label: "Machines" },
   { to: "/stats", label: "Statistics" },
   { to: "/search", label: "Search" },
+  { to: "/spend", label: "Spending" },
+  { to: "/settings", label: "Settings" },
 ] as const;
 
 type Item =
