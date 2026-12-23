@@ -28,6 +28,7 @@ export const queries = {
   sources: () => queryOptions({ queryKey: ["sources"], queryFn: api.sources }),
   devices: () => queryOptions({ queryKey: ["devices"], queryFn: api.devices }),
   stats: () => queryOptions({ queryKey: ["stats"], queryFn: api.stats }),
+  delta: () => queryOptions({ queryKey: ["delta"], queryFn: api.delta }),
   costs: () =>
     queryOptions({
       queryKey: ["costs"],

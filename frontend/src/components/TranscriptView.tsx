@@ -21,6 +21,7 @@ import { cn } from "@/lib/utils";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
 import { SourceIcon } from "./SourceIcon";
 import { RunStatus } from "./RunStatus";
+import { ProjectBadge } from "./ProjectBadge";
 import { CopyButton } from "./CopyButton";
 import { MessageView } from "./MessageView";
 
@@ -179,6 +180,7 @@ export function TranscriptView({
               {data.device}
             </span>
           )}
+          <ProjectBadge sessionId={data.id} />
           <RunStatus session={data} />
           <Tooltip>
             <TooltipTrigger asChild>

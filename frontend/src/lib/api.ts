@@ -12,6 +12,7 @@ import type {
   DeviceStatus,
   SpendReport,
   Subscription,
+  DeltaMatches,
 } from "./types";
 
 /** Carries the HTTP status so views can tell "gone" apart from "failed". */
@@ -92,6 +93,7 @@ export const api = {
     get<SearchHit[]>(`/api/search?q=${encodeURIComponent(query)}`),
 
   stats: () => get<Stats>("/api/stats"),
+  delta: () => get<DeltaMatches>("/api/delta"),
   costs: () => get<CostStats>("/api/costs"),
   refreshCosts: async () => {
     const response = await fetch("/api/costs/refresh", { method: "POST" });

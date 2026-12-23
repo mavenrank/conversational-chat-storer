@@ -98,6 +98,12 @@ function AppContent() {
     ]),
   );
 
+  const { retitle } = tabs;
+  useEffect(() => {
+    if (sessions?.length)
+      retitle(new Map(sessions.map((s) => [s.id, s.title || s.id])));
+  }, [sessions, retitle]);
+
   // Switching or closing the parent must not leave a different chat's agent run open.
   useEffect(() => {
     setSubagent(null);

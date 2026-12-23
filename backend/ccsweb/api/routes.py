@@ -19,12 +19,14 @@ import secrets
 import threading
 from collections import OrderedDict
 from collections.abc import Callable
+from datetime import UTC, datetime
 from time import monotonic
 
 from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import PlainTextResponse, Response, StreamingResponse
 from pydantic import BaseModel, TypeAdapter
 
+from ccsweb import delta
 from ccsweb.archive import ArchiveWorker
 from ccsweb.config import device_name, get_settings
 from ccsweb.export.markdown import session_to_markdown
@@ -48,6 +50,9 @@ _indexer = Indexer(_registry.index, _registry)
 _indexer.on_change = lambda _ids: _costs.refresh()
 _costs.on_done = _registry.index.touch
 _prices.on_change = _costs.reprice_all
+# Delta (the user's project manager) says which project each chat's folder is in.
+_delta = delta.DeltaLink(get_settings().archive_root.parent / "delta-projects.json")
+_delta.on_change = _registry.index.touch
 _backups = ArchiveWorker(_archive, _registry, _indexer.initial_done)
 # New copies can bring back chats a tool deleted, and the toolbar shows backup state.
 _backups.on_done = lambda result: (
@@ -61,12 +66,14 @@ def start_background() -> None:
     _costs.refresh()
     _backups.start()
     _prices.start()
+    _delta.start()
 
 
 def stop_background() -> None:
     _indexer.stop()
     _backups.stop()
     _prices.stop()
+    _delta.stop()
 
 
 # Responses are built once per index version and query, then served as bytes;
@@ -185,6 +192,37 @@ def list_sessions(
         local_only,
     )
     return _versioned(request, key, build)
+
+
+def _local_only(request: Request) -> None:
+    """Delta's project list can name private folders; it never leaves this machine."""
+    host = request.client.host if request.client else None
+    if host not in ("127.0.0.1", "::1", "localhost", "testclient"):
+        raise HTTPException(status_code=403, detail="only available on this machine")
+
+
+@router.get("/delta")
+def delta_matches(request: Request) -> Response:
+    """Delta projects and which project each listed chat belongs to, for badges."""
+    _local_only(request)
+    return _versioned(
+        request,
+        ("delta",),
+        lambda: json.dumps(delta.matches(_delta, _registry.list_sessions())).encode(),
+    )
+
+
+@router.get("/activity/by-project")
+def activity_by_project(request: Request) -> Response:
+    """Chats per Delta project, read by Delta itself (see ccsweb/delta.py)."""
+    _local_only(request)
+
+    def build() -> bytes:
+        body = delta.activity(_delta, _registry.list_sessions(), get_settings().ui_url)
+        body["generated"] = datetime.now(UTC).isoformat()
+        return json.dumps(body).encode()
+
+    return _versioned(request, ("activity-by-project",), build)
 
 
 @router.get("/events")

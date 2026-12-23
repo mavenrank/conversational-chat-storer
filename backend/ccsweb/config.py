@@ -38,6 +38,8 @@ class Settings(BaseModel):
     index_ttl_seconds: int = 5
 
     cors_origins: list[str] = ["http://localhost:5173", "http://127.0.0.1:5173"]
+    #: Where the CCS web app is served; links to chats handed to other apps use it.
+    ui_url: str = os.environ.get("CCSWEB_UI_URL", "http://localhost:5173")
 
 
 def device_name() -> str:

@@ -151,6 +151,26 @@ window was open, and it covered 32 of the 44 models, so keeping both made no
 sense. Modelly's repositories carry a final commit pointing here. Subscription
 and account tracking, which could have gone in either app, belongs in CCS.
 
+### Delta link: chats filed under projects
+
+Delta (`Repos/delta`, `127.0.0.1:8765`) is the user's project manager across
+laptops: git checkouts, branches, unpushed work, T3 projects. The two apps link
+read-only, and neither writes the other's data (`ccsweb/delta.py`).
+
+- CCS reads Delta's `GET /api/projects` every 30 s (ETag, 304). When Delta's
+  window is closed it runs `delta projects --json` at most every 10 minutes,
+  and keeps the last copy in `~/.ccsweb/delta-projects.json`.
+- A chat belongs to the project whose folder is the longest prefix of its cwd
+  on the same machine, using Delta's normalisation (forward slashes, Windows
+  paths casefolded, no trailing slash). `~/.t3/scratch` chats stay unmatched.
+- `GET /api/delta` gives the UI each chat's project, branch and pending work
+  (the badge in the chat header). `GET /api/activity/by-project` gives Delta
+  chat counts, last chat, sources, clients, machines and the 5 latest chats
+  with ready-made links. Both answer only callers on this machine, because
+  Delta's list can name private folders.
+- `/chat/<encodeURIComponent(id)>` opens a chat in the web app; the address bar
+  follows the open tab. `CCSWEB_UI_URL` sets the host used in those links.
+
 ## October 2, 2026
 
 

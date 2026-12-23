@@ -13,6 +13,7 @@ import { useQueryClient, type QueryClient } from "@tanstack/react-query";
 /** Queries that summarise the whole index; any change can affect them. */
 const LISTINGS = [
   "sessions",
+  "delta",
   "stats",
   "sources",
   "devices",

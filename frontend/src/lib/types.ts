@@ -279,3 +279,24 @@ export interface SpendReport {
   total_api_value_usd: number;
   months_missing_amounts: number;
 }
+
+/** Delta projects and which project each chat's folder belongs to. */
+export interface DeltaMatches {
+  available: boolean;
+  origin: "api" | "cli" | "cache" | null;
+  projects: Record<
+    string,
+    { name: string; status: string | null; url: string | null; flags: string[] }
+  >;
+  sessions: Record<
+    string,
+    {
+      project: string;
+      git: boolean;
+      branch: string | null;
+      dirty: number;
+      ahead: number;
+      behind: number;
+    }
+  >;
+}
