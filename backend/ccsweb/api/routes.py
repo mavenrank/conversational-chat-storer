@@ -45,6 +45,7 @@ from ccsweb.models import Block, Message, SessionDetail, SessionSummary, Usage
 from ccsweb.peers import PeerUnavailable
 from ccsweb.pricing import catalog as prices
 from ccsweb.pricing.service import CostService
+from ccsweb.private import Privacy
 from ccsweb.registry import Registry, SourceStatus
 from ccsweb.sources.t3state import T3State
 from ccsweb.turns import Turn, TurnHeader, build_turns, header, mark_running
@@ -65,7 +66,13 @@ _delta = delta.DeltaLink(get_settings().archive_root.parent / "delta-projects.js
 _delta.on_change = _registry.index.touch
 # T3 Code's own record of which thread started which (read-only, see t3state.py).
 _t3 = T3State()
+# Read once up front: privacy needs it for the first listing, and that first read
+# is not a change anyone has to be told about.
+_t3.snapshot()
 _t3.on_change = _registry.index.touch
+# Fleet chats are private: never indexed, listed, served, backed up or searched.
+_privacy = Privacy(get_settings().archive_root.parent / "private.json")
+_registry.private = lambda rows: _privacy.private_ids(rows, _t3.snapshot())
 _backups = ArchiveWorker(_archive, _registry, _indexer.initial_done)
 # Search reads only the backups, so other machines are never asked for anything.
 _search = SearchIndex(get_settings().archive_root.parent / "search.sqlite")
@@ -81,6 +88,13 @@ def _backed_up(result) -> None:
 _backups.on_done = _backed_up
 
 
+def _held_from_search() -> set[str]:
+    """Archived chats that are private: search neither indexes nor drops them yet."""
+    archived = list(_archive.summaries().values())
+    kept = {s.id for s in _registry.public(archived)}
+    return {s.id for s in archived if s.id not in kept}
+
+
 def start_background() -> None:
     """Index, price and back up in the background; requests only read the results."""
     _indexer.start()
@@ -92,6 +106,7 @@ def start_background() -> None:
         lambda: {e.id: e.content_hash for e in _archive.load_index().values()},
         _archive.load,
         _indexer.initial_done,
+        held=_held_from_search,
     )
 
 
@@ -802,7 +817,7 @@ def search(
             include_subagents=True, include_approval_reviews=True, include_forks=True
         )
     }
-    for summary in _archive.summaries().values():
+    for summary in _registry.public(_archive.summaries().values()):
         rows.setdefault(summary.id, summary)
 
     def keep(summary: SessionSummary) -> bool:

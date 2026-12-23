@@ -286,6 +286,9 @@ class Indexer:
     def refresh_peer(self, peer) -> list[str]:
         was_online = peer.status().online
         sessions = peer.fetch()
+        if sessions is not None:
+            # Older peers still list fleet chats; never take them in.
+            sessions = self.registry.public(sessions)
         changed = [] if sessions is None else self.index.replace((peer.name, "*"), sessions)
         if changed and self.on_change:
             self.on_change(changed)

@@ -3,7 +3,8 @@
 T3 Code keeps a projection of every thread it runs in
 ``~/.t3/userdata/statev2.sqlite``. Four small tables say how its threads relate
 and which native chat (a Claude or Codex transcript CCS already lists) each one
-is. This module reads only those columns, read-only, with a short-lived
+is; project titles (``projection_projects``) mark fleet threads private.
+This module reads only those columns, read-only, with a short-lived
 connection, and never opens message, search, auth or peer tables.
 
 If the schema is not one this was written against, it logs once and reports
@@ -28,7 +29,13 @@ DEFAULT_PATH = Path.home() / ".t3" / "userdata" / "statev2.sqlite"
 MIN_MIGRATION = 150
 _REQUIRED = {
     "orchestration_v2_projection_provider_threads": {"thread_id", "provider", "payload_json"},
-    "orchestration_v2_projection_threads": {"thread_id", "title", "created_at", "payload_json"},
+    "orchestration_v2_projection_threads": {
+        "thread_id",
+        "project_id",
+        "title",
+        "created_at",
+        "payload_json",
+    },
     "orchestration_v2_projection_subagents": {
         "thread_id",
         "child_thread_id",
@@ -62,6 +69,8 @@ class T3Thread:
     #: Status of the thread's latest run: ``completed``, ``cancelled``,
     #: ``failed``, ``interrupted``, ``running``…
     last_run: str = ""
+    #: The T3 project's title, e.g. ``fleet``; decides privacy (see ccsweb.private).
+    project: str = ""
 
 
 @dataclass
@@ -172,8 +181,14 @@ def _json(text: str | None) -> dict:
 
 def _load(connection: sqlite3.Connection) -> T3Snapshot:
     snapshot = T3Snapshot()
-    for thread_id, title, created_at, payload in connection.execute(
-        "SELECT thread_id, title, created_at, payload_json FROM orchestration_v2_projection_threads"
+    projects: dict[str, str] = {}
+    try:
+        projects = dict(connection.execute("SELECT project_id, title FROM projection_projects"))
+    except sqlite3.Error:
+        pass  # older T3 Code; privacy then rests on folders and pinned threads
+    for thread_id, project_id, title, created_at, payload in connection.execute(
+        "SELECT thread_id, project_id, title, created_at, payload_json"
+        " FROM orchestration_v2_projection_threads"
     ):
         data = _json(payload)
         lineage = data.get("lineage") or {}
@@ -185,6 +200,7 @@ def _load(connection: sqlite3.Connection) -> T3Snapshot:
             parent=lineage.get("parentThreadId"),
             relationship=lineage.get("relationshipToParent"),
             root=lineage.get("rootThreadId"),
+            project=projects.get(project_id or "", "") or "",
         )
     for thread_id, provider, payload in connection.execute(
         "SELECT thread_id, provider, payload_json FROM orchestration_v2_projection_provider_threads"

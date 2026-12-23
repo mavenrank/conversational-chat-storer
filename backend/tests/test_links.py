@@ -57,7 +57,9 @@ def test_t3_state_reads_only_a_known_schema(tmp_path):
         CREATE TABLE effect_sql_migrations (migration_id INTEGER);
         INSERT INTO effect_sql_migrations VALUES (164);
         CREATE TABLE orchestration_v2_projection_threads
-          (thread_id TEXT, title TEXT, created_at TEXT, payload_json TEXT);
+          (thread_id TEXT, project_id TEXT, title TEXT, created_at TEXT, payload_json TEXT);
+        CREATE TABLE projection_projects (project_id TEXT, title TEXT);
+        INSERT INTO projection_projects VALUES ('p1', 'fleet');
         CREATE TABLE orchestration_v2_projection_provider_threads
           (thread_id TEXT, provider TEXT, payload_json TEXT);
         CREATE TABLE orchestration_v2_projection_subagents
@@ -67,7 +69,7 @@ def test_t3_state_reads_only_a_known_schema(tmp_path):
     )
     lineage = {"lineage": {"parentThreadId": "a", "relationshipToParent": "subagent"}}
     db.execute(
-        "INSERT INTO orchestration_v2_projection_threads VALUES ('b', 'Child', '2026', ?)",
+        "INSERT INTO orchestration_v2_projection_threads VALUES ('b', 'p1', 'Child', '2026', ?)",
         (json.dumps(lineage),),
     )
     db.execute(
@@ -79,6 +81,7 @@ def test_t3_state_reads_only_a_known_schema(tmp_path):
     snapshot = T3State(path, min_interval=0).snapshot()
     assert snapshot.by_chat == {"codex:n1": "b"}
     assert snapshot.threads["b"].parent == "a"
+    assert snapshot.threads["b"].project == "fleet"
 
     old = tmp_path / "old.sqlite"
     db = sqlite3.connect(old)

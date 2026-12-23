@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import logging
 import threading
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 
 from ccsweb.archive import Archive
@@ -54,6 +55,10 @@ class Registry:
     index: SessionIndex = field(default_factory=lambda: SessionIndex(None))
     #: CCS's own copies. Chats a tool has since deleted are served from here.
     archive: Archive | None = None
+    #: Which of the given rows are private (fleet chats, see ccsweb.private).
+    #: Private chats are never indexed, listed, served, backed up or searched.
+    private: Callable[[list[SessionSummary]], set[str]] | None = None
+    _hidden: set[str] = field(default_factory=set, init=False, repr=False)
     _locks: dict[str, threading.Lock] = field(default_factory=dict, init=False, repr=False)
     _guard: threading.Lock = field(default_factory=threading.Lock, init=False, repr=False)
 
@@ -95,6 +100,45 @@ class Registry:
             )
         return result
 
+    def public(self, rows: Iterable[SessionSummary]) -> list[SessionSummary]:
+        """``rows`` without private chats; remembers which ids were private."""
+        rows = list(rows)
+        if self.private is None or not rows:
+            return rows
+        hidden = self.private(rows)
+        if not hidden:
+            return rows
+        self._hidden |= hidden
+        return [row for row in rows if row.id not in hidden]
+
+    def is_private(self, global_id: str, detail: SessionSummary | None = None) -> bool:
+        """Whether a chat is private, from what is known of it and its parents."""
+        if self.private is None:
+            return False
+        if global_id in self._hidden:
+            return True
+        chain: list[SessionSummary] = [detail] if detail is not None else []
+        current = global_id
+        for _ in range(8):
+            row = self.index.get(current) if current else None
+            if row is None and current and self.archive is not None:
+                row = self.archive.summaries().get(current)
+            if row is None:
+                break
+            chain.append(row)
+            if row.parent_session_id in self._hidden or row.fork_of in self._hidden:
+                return True
+            current = row.parent_session_id or row.fork_of or ""
+        if detail is not None:
+            parent = detail.parent_session_id or detail.fork_of
+            if parent and parent in self._hidden:
+                return True
+        if not chain:
+            return False
+        hidden = self.private(chain)
+        self._hidden |= hidden
+        return global_id in hidden or (detail is not None and detail.id in hidden)
+
     def scan_source(self, source_id: str) -> list[SessionSummary]:
         """Read one source now, with global ids. The indexer's input."""
         result = []
@@ -127,7 +171,7 @@ class Registry:
                 logger.exception("Reading %s failed", source_id)
                 self.index.mark_known(scope)  # keep its last rows; retry on the next change
                 return []
-            return self.index.replace(scope, sessions)
+            return self.index.replace(scope, self.public(sessions))
 
     def list_sessions(
         self,
@@ -153,7 +197,7 @@ class Registry:
             ]
         merged = [
             s
-            for s in pool
+            for s in self.public(pool)
             if (not sources or s.source in sources)
             and (include_subagents or not s.is_subagent)
             and (include_approval_reviews or not s.is_approval_review)
@@ -165,6 +209,8 @@ class Registry:
 
     def get_session(self, global_id: str, use_archive: bool = True) -> SessionDetail | None:
         """The live transcript, or CCS's archived copy once the tool no longer has it."""
+        if self.is_private(global_id):
+            return None
         try:
             session = self._live_session(global_id)
         except PeerUnavailable:
@@ -176,6 +222,8 @@ class Registry:
             if session is not None:
                 session.from_archive = True
                 session.run_status = "idle"
+        if session is not None and self.is_private(global_id, session):
+            return None
         return session
 
     def _live_session(self, global_id: str) -> SessionDetail | None:

@@ -162,11 +162,18 @@ class SearchIndex:
         entries: dict[str, str],
         load: Callable[[str], SessionDetail | None],
         pause: float = 0.005,
+        held: set[str] | None = None,
     ) -> int:
-        """Index chats whose backup changed; ``entries`` maps chat id to content hash."""
+        """Index chats whose backup changed; ``entries`` maps chat id to content hash.
+
+        ``held`` chats (private ones) are neither indexed nor dropped: what is
+        already there stays, unsearchable, until it is purged on purpose.
+        """
+        held = held or set()
+        entries = {chat: digest for chat, digest in entries.items() if chat not in held}
         have = self.indexed()
         stale = [chat for chat, digest in entries.items() if have.get(chat) != digest]
-        gone = [chat for chat in have if chat not in entries]
+        gone = [chat for chat in have if chat not in entries and chat not in held]
         if gone:
             self.drop(gone)
         done = len(entries) - len(stale)
@@ -187,12 +194,18 @@ class SearchIndex:
         self.ready = True
         return len(stale)
 
-    def start(self, entries: Callable[[], dict[str, str]], load, ready: threading.Event) -> None:
+    def start(
+        self,
+        entries: Callable[[], dict[str, str]],
+        load,
+        ready: threading.Event,
+        held: Callable[[], set[str]] | None = None,
+    ) -> None:
         def loop() -> None:
             ready.wait()
             while not self._stop.is_set():
                 try:
-                    self.sync(entries(), load)
+                    self.sync(entries(), load, held=held() if held else None)
                 except Exception:  # noqa: BLE001 - search is optional; try again later
                     logger.exception("Search indexing failed")
                 self._wake.wait(300)
