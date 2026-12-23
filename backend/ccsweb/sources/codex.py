@@ -201,7 +201,7 @@ class CodexAdapter(SourceAdapter):
     ) -> SessionSummary:
         child, parent = subagent_parent(meta, row)
         # Desktop records extended-length paths (\\?\C:\...); show the ordinary form.
-        cwd = str(row.get("cwd") or meta.get("cwd") or "").removeprefix("\\\\?\\")
+        cwd = str(row.get("cwd") or meta.get("cwd") or summary.cwd or "").removeprefix("\\\\?\\")
         summary.cwd, summary.project = cwd, _project(cwd, native_id)
         summary.title = str(
             row.get("name") or names.get(native_id) or row.get("title") or summary.title
@@ -284,6 +284,8 @@ class CodexAdapter(SourceAdapter):
                 user_message_count=info.user_items,
                 models=[model] if model else [],
                 providers=[row["model_provider"]] if row.get("model_provider") else [],
+                cwd=(cwd := str(row.get("cwd") or info.cwd)),
+                project=_project(cwd, native_id),
                 source_path=f"{db}{HISTORY_SEPARATOR}{native_id}",
             )
             stamp = (info.items, info.last_ms)

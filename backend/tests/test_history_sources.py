@@ -237,3 +237,23 @@ def test_claude_listing_reuses_scans_of_unchanged_transcripts(tmp_path, monkeypa
     monkeypatch.setattr(claude, "_scan", lambda *a, **k: calls.append(a) or original(*a, **k))
     adapter.list_sessions()
     assert calls == []
+
+
+def test_history_only_codex_threads_take_their_folder_from_the_first_command(tmp_path):
+    root = _codex_root(tmp_path)
+    rows = [
+        (0, "userMessage", {"type": "userMessage", "content": [{"type": "text", "text": "hi"}]}),
+        (1, "commandExecution", {"type": "commandExecution", "cwd": "\\\\?\\C:\\Repos\\lost"}),
+        (2, "commandExecution", {"type": "commandExecution", "cwd": "C:\\elsewhere"}),
+    ]
+    with closing(sqlite3.connect(root / "thread_history_1.sqlite")) as db:
+        for ordinal, kind, item in rows:
+            db.execute(
+                "INSERT INTO thread_items VALUES (?,?,?,?,?,?,?,?,?,?)",
+                ("t9", "x", str(ordinal), ordinal, 1, json.dumps(item), kind, 0, None, None),
+            )
+        db.commit()
+    sessions = {s.id: s for s in CodexAdapter(root).list_sessions()}
+    assert sessions["t9"].cwd == "C:\\Repos\\lost"
+    assert sessions["t9"].project.name == "lost"
+    assert sessions["t1"].cwd == "C:/Repos/app"  # the metadata row still wins

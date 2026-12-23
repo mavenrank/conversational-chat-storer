@@ -49,6 +49,8 @@ class ThreadOverview:
     first_ms: int | None
     last_ms: int | None
     last_turn_status: str | None = None
+    #: Threads kept only here have no metadata row; their first command says where they ran.
+    cwd: str = ""
 
 
 def history_db(root: Path) -> Path | None:
@@ -97,9 +99,24 @@ def read_overview(path: Path) -> dict[str, ThreadOverview]:
             ):
                 if thread_id in overview:
                     overview[thread_id].last_turn_status = status
+            # SQLite returns the row holding MIN() for the bare column.
+            for thread_id, _first, item_json in db.execute(
+                "SELECT thread_id, MIN(rollout_ordinal), item_json FROM thread_items"
+                " WHERE item_type = 'commandExecution' GROUP BY thread_id"
+            ):
+                if thread_id in overview:
+                    overview[thread_id].cwd = _cwd(item_json)
             return overview
     except sqlite3.Error:
         return {}
+
+
+def _cwd(item_json: str) -> str:
+    try:
+        value = json.loads(item_json).get("cwd")
+    except (ValueError, AttributeError):
+        return ""
+    return str(value).removeprefix("\\\\?\\") if isinstance(value, str) else ""
 
 
 def read_items(path: Path, thread_id: str) -> list[tuple[str, str, int | None]]:
