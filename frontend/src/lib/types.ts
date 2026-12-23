@@ -300,3 +300,70 @@ export interface DeltaMatches {
     }
   >;
 }
+
+/** One step of a turn: a thought, a tool call, interim text or an injected event. */
+export interface TurnStep {
+  kind: "thinking" | "tool" | "narration" | "event";
+  /** `<message>.<block>` for blocks, `<message>` for whole-message events. */
+  ref: string;
+  event:
+    | "task_finished"
+    | "delegate_finished"
+    | "compacted"
+    | "system"
+    | "error"
+    | "info"
+    | null;
+  title: string;
+  text: string;
+  tool_id: string | null;
+}
+
+export interface TurnCounts {
+  thoughts: number;
+  tools: number;
+  agents: number;
+  waits: number;
+  errors: number;
+  events: number;
+}
+
+export interface TurnHeader {
+  index: number;
+  prompt: string;
+  prompt_kind: "text" | "command" | "agent" | "none";
+  context: { kind: string; title: string; ref: string }[];
+  started_at: string | null;
+  ended_at: string | null;
+  duration_ms: number | null;
+  counts: TurnCounts;
+  status: "done" | "running" | "interrupted" | "error";
+  output_tokens: number;
+  cost_usd: number | null;
+  models: string[];
+  first: number;
+  last: number;
+  compacted_before: boolean;
+}
+
+export interface Turn extends TurnHeader {
+  prompt_ref: number | null;
+  steps: TurnStep[];
+  answer: string[];
+}
+
+export interface ChatOutline {
+  id: string;
+  version: string;
+  session: SessionDetail;
+  turns: TurnHeader[];
+}
+
+export interface TurnPage {
+  version: string;
+  total: number;
+  start: number;
+  turns: Turn[];
+  /** The messages these turns cover, keyed by message index. */
+  messages: Record<string, Message>;
+}

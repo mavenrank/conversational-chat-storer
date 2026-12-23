@@ -1,5 +1,32 @@
 # History and UI work
 
+## December 23, 2026 — hub plan, steps 1 to 5 (docs/HUB_PLAN.md §6)
+
+- **Quick wins.** Responses over 1 KB are gzipped (200 listing rows: 246 KB to
+  25 KB). Live events go out within 0.1 s. Resting the pointer on a chat for
+  80 ms prefetches it.
+- **Scale.** The 130% UI is drawn with rem sizes on `html` instead of CSS zoom,
+  so popovers, the sidebar and panel sizes no longer need zoom corrections.
+- **Router and tabs.** Every chat has a URL (`/chat/<id>`, `?split=` for the
+  side pane). Tabs and preferences are zustand stores; the last three tabs stay
+  mounted with React `<Activity>`. Ctrl/middle-click opens a browser tab. The
+  API serves the built app with an SPA fallback, so Delta's links open chats.
+- **Delta.** A project filter in history, project names in search, and
+  `/api/activity/by-folder` (loopback only).
+- **Turns.** `ccsweb/turns.py` groups records into turns: a turn runs from one
+  real prompt to the next. Task notifications, delegation results, compaction
+  summaries and system records become steps or markers. `/outline` (chat header
+  and every turn's header) and `/turns` (a page of turns plus the messages they
+  cover, elided) carry ETags.
+- **Turn view.** The default chat layout is now: the prompt as a plain bubble on
+  the right, one "Worked for … · n thoughts · n tools · n agents" line that
+  opens into a step timeline (`lib/steps.ts`), delegation cards, the answer, and
+  a quiet footer. It opens at the newest 8 turns; older pages of 16 load as you
+  scroll up, holding the turn on screen still, and the first turn always sits at
+  the top. The header button switches back to every record as stored.
+  On the 2,146-record Grove chat: outline 14 ms and newest page 30 ms (215 KB
+  gzipped) once parsed, against 0.5 s and 4 MB for the whole transcript.
+
 ## December 22, 2026 — recovery after source-format changes
 
 - **Codex SQLite history.** Codex Desktop migrated history into

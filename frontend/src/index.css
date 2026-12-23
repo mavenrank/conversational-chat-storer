@@ -559,3 +559,29 @@
   contain-intrinsic-size: auto 10rem;
 }
 
+
+/* A running turn: one quiet pulse, paused with the page. */
+.ccs-working-dot {
+  width: 0.4375rem;
+  height: 0.4375rem;
+  flex-shrink: 0;
+  border-radius: 9999px;
+  background: hsl(var(--primary));
+  animation: ccs-pulse 1.6s ease-in-out infinite;
+}
+
+@keyframes ccs-pulse {
+  50% {
+    opacity: 0.35;
+  }
+}
+
+:root[data-ccs-paused="true"] .ccs-working-dot {
+  animation: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ccs-working-dot {
+    animation: none;
+  }
+}

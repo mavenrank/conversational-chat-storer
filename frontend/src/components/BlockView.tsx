@@ -66,7 +66,7 @@ export function BlockView({
 }
 
 /** Fetches a block's full payload on first expand; inline content short-circuits. */
-function useLazyBlock(sessionId: string, blockRef: string, elided: boolean) {
+export function useLazyBlock(sessionId: string, blockRef: string, elided: boolean) {
   const [loaded, setLoaded] = useState<Block | null>(null);
   const [loading, setLoading] = useState(false);
 
@@ -192,7 +192,7 @@ function ToolView({
               {block.error}
             </div>
           )}
-          <Body detail={detail} onOpenSubagent={onOpenSubagent} />
+          <ToolBody detail={detail} onOpenSubagent={onOpenSubagent} />
         </>
       )}
     </Accordion>
@@ -370,7 +370,7 @@ function Verb({
   return <span className={cn("mr-2 text-[0.8125rem]", className)}>{children}</span>;
 }
 
-function Body({
+export function ToolBody({
   detail,
   onOpenSubagent,
 }: {
@@ -465,7 +465,7 @@ function Field({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 
-function Code({ text }: { text: string }) {
+export function Code({ text }: { text: string }) {
   if (!text) {
     return (
       <div className="px-4 py-2.5 text-xs text-muted-foreground">no output</div>
@@ -484,7 +484,7 @@ function Code({ text }: { text: string }) {
   );
 }
 
-function Loading() {
+export function Loading() {
   return (
     <div className="px-4 py-2.5 text-xs text-muted-foreground">
       <span className="animate-pulse">loading…</span>

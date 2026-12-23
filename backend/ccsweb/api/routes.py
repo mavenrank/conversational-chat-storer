@@ -353,6 +353,8 @@ def _parsed_chat(session_id: str) -> tuple[SessionDetail, list[Turn], tuple]:
 class OutlineOut(BaseModel):
     id: str
     version: str
+    #: The chat's header data: the detail without its messages.
+    session: SessionDetail
     turns: list[TurnHeader]
 
 
@@ -380,14 +382,19 @@ def _etagged(request: Request, etag: str, build: Callable[[], BaseModel]) -> Res
 
 @router.get("/sessions/{session_id:path}/outline", response_model=OutlineOut)
 def get_outline(request: Request, session_id: str) -> Response:
-    """Every turn's header: prompt preview, counts, duration, status, tokens."""
-    _, turns, stamp = _parsed_chat(session_id)
-    version = _version_of(stamp)
-    return _etagged(
-        request,
-        f"o.{version}",
-        lambda: OutlineOut(id=session_id, version=version, turns=[header(t) for t in turns]),
-    )
+    """The chat's header and every turn's header: prompt, counts, duration, status."""
+    session, turns, stamp = _parsed_chat(session_id)
+    meta = session.model_copy(update={"messages": []})
+    meta.cost_estimate = _costs.session(session)
+    body = OutlineOut(
+        id=session_id, version=_version_of(stamp), session=meta, turns=[header(t) for t in turns]
+    ).model_dump_json()
+    # Hashing the body also catches changes outside the transcript, like a new price.
+    tag = f'"o.{hashlib.sha1(body.encode()).hexdigest()[:16]}"'
+    headers = {"ETag": tag, "Cache-Control": "no-cache"}
+    if request.headers.get("if-none-match") == tag:
+        return Response(status_code=304, headers=headers)
+    return Response(body, media_type="application/json", headers=headers)
 
 
 @router.get("/sessions/{session_id:path}/turns", response_model=TurnPageOut)

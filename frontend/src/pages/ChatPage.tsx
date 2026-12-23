@@ -7,7 +7,7 @@ import { usePrefs } from "@/lib/prefs";
 import { queries } from "@/lib/queries";
 import type { ChatSearch } from "@/lib/navigation";
 import { SplitPane } from "@/components/SplitPane";
-import { TranscriptView } from "@/components/TranscriptView";
+import { Transcript } from "@/components/TranscriptView";
 
 /**
  * The open chat, plus the last few chats kept mounted but hidden, so switching
@@ -51,7 +51,8 @@ function ChatPane({ id, split, active }: { id: string; split?: string; active: b
   const navigate = useNavigate();
   const showApprovalReviews = usePrefs((p) => p.showApprovalReviews);
   const close = useTabs((s) => s.close);
-  const { data: child } = useQuery({ ...queries.session(split ?? ""), enabled: !!split });
+  const { data: childOutline } = useQuery({ ...queries.outline(split ?? ""), enabled: !!split });
+  const child = childOutline?.session;
 
   const setSplit = useCallback(
     (next: string | undefined) => {
@@ -74,7 +75,7 @@ function ChatPane({ id, split, active }: { id: string; split?: string; active: b
     <div className="flex h-full min-h-0 flex-col">
       <SplitPane
         left={
-          <TranscriptView
+          <Transcript
             sessionId={id}
             onOpenSubagent={openSubagent}
             showApprovalReviews={showApprovalReviews}
@@ -90,7 +91,7 @@ function ChatPane({ id, split, active }: { id: string; split?: string; active: b
         }
         right={
           split && !hideChild ? (
-            <TranscriptView
+            <Transcript
               sessionId={split}
               onOpenSubagent={openSubagent}
               showApprovalReviews={showApprovalReviews}

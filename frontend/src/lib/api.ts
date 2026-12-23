@@ -13,6 +13,8 @@ import type {
   SpendReport,
   Subscription,
   DeltaMatches,
+  ChatOutline,
+  TurnPage,
 } from "./types";
 
 /** Carries the HTTP status so views can tell "gone" apart from "failed". */
@@ -77,6 +79,18 @@ export const api = {
   },
 
   session: (id: string) => get<SessionDetail>(`/api/sessions/${encodeURI(id)}`),
+
+  /** The chat's header and every turn's header. */
+  outline: (id: string) =>
+    get<ChatOutline>(`/api/sessions/${encodeURI(id)}/outline`),
+
+  /** A page of turns: `start`..`end` (exclusive), or the `last` N. */
+  turns: (id: string, range: { start?: number; end?: number; last?: number }) => {
+    const query = new URLSearchParams();
+    for (const [key, value] of Object.entries(range))
+      if (value != null) query.set(key, String(value));
+    return get<TurnPage>(`/api/sessions/${encodeURI(id)}/turns?${query}`);
+  },
 
   /** Full payload for one elided block, addressed as `<messageIndex>.<blockIndex>`. */
   block: (sessionId: string, ref: string) =>
