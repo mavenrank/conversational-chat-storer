@@ -11,14 +11,13 @@ import {
   redirect,
 } from "@tanstack/react-router";
 import { Shell } from "./App";
-import { HomePage } from "./pages/HomePage";
+import { ChatsHome } from "./pages/ChatsHome";
 import { ChatPage } from "./pages/ChatPage";
 import { StatsPage, validateStatsSearch } from "./pages/StatsPage";
 import { ProjectPage, ProjectsPage } from "./pages/ProjectsPage";
 import { MachinePage, MachinesPage } from "./pages/MachinesPage";
 import { AgentRunPage, AgentsPage } from "./pages/AgentsPage";
 import { SearchPage, validateSearchPage } from "./pages/SearchPage";
-import { SpendPage } from "./pages/SpendPage";
 import { SettingsPage } from "./pages/SettingsPage";
 import type { ChatSearch } from "./lib/navigation";
 
@@ -27,7 +26,7 @@ const rootRoute = createRootRoute({ component: Shell });
 const homeRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/",
-  component: HomePage,
+  component: ChatsHome,
 });
 
 export const chatRoute = createRoute({
@@ -93,10 +92,13 @@ const searchRoute = createRoute({
   component: SearchPage,
 });
 
+// Spending moved into Statistics; old links still work.
 const spendRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/spend",
-  component: SpendPage,
+  beforeLoad: () => {
+    throw redirect({ to: "/stats", search: { view: "spending" } });
+  },
 });
 
 const settingsIndexRoute = createRoute({

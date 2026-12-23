@@ -36,6 +36,8 @@ def annotate(rows: list[SessionSummary], snapshot: T3Snapshot) -> list[SessionSu
                 update["ending"] = ending
             if thread.id in snapshot.children or thread.relationship == "subagent":
                 update["started_by_agent"] = True
+            if len(thread.chats) > 1:
+                update["thread_chats"] = [c for c in thread.chats if c != row.id]
         out.append(row.model_copy(update=update) if update else row)
     return out
 

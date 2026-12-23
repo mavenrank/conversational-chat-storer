@@ -3,7 +3,7 @@ import { useNavigate, useSearch } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { Search } from "lucide-react";
 import { queries } from "@/lib/queries";
-import { chatPath, useTabs } from "@/lib/tabs";
+import { chatPath } from "@/lib/recent";
 import { wantsNewBrowserTab } from "@/lib/navigation";
 import { markTitle, PART_LABEL, splitSnippet } from "@/lib/search";
 import { Marked } from "@/components/Marked";
@@ -171,7 +171,6 @@ function ResultCard({ result, query }: { result: SearchResult; query: string }) 
       window.open(chatPath(session.id) + suffix, "_blank", "noopener");
       return;
     }
-    useTabs.getState().open(session);
     void navigate({ to: "/chat/$chatId", params: { chatId: session.id }, search });
   };
   const meta = [

@@ -1,4 +1,4 @@
-import { GitBranch, Hourglass } from "lucide-react";
+import { Bot, Hourglass } from "lucide-react";
 import type { SessionSummary } from "@/lib/types";
 import { activityOf } from "@/lib/activity";
 import { cn } from "@/lib/utils";
@@ -27,7 +27,7 @@ export function RunStatus({
     ) : state === "waiting_background" ? (
       <Hourglass size={12} className="text-muted-foreground" />
     ) : state === "delegated" ? (
-      <GitBranch size={12} className="text-muted-foreground" />
+      <Bot size={12} className="text-muted-foreground" />
     ) : state === "stalled" ? (
       <span className="h-2 w-2 rounded-full bg-muted-foreground/50" />
     ) : null;

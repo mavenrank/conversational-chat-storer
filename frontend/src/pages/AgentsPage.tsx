@@ -4,9 +4,9 @@ import { useQuery } from "@tanstack/react-query";
 import { ExternalLink, Maximize2, Minimize2, Search, Workflow } from "lucide-react";
 import { queries } from "@/lib/queries";
 import { useOpenChat } from "@/lib/navigation";
-import { branch, foldedScale, formatSpan, laneRows, spanOf, type Lane } from "@/lib/lanes";
+import { branch, foldedScale, formatSpan, laneRows, packRows, spanOf, type Lane } from "@/lib/lanes";
 import type { AgentRun, FamilyNode, SourceId } from "@/lib/types";
-import { formatDateTime, formatShortRelative, parseTimestamp } from "@/lib/format";
+import { formatDateTime, formatShortRelative, formatWhen, parseTimestamp } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { SourceIcon } from "@/components/SourceIcon";
 import { Empty, Page, Panel } from "@/components/Page";
@@ -194,6 +194,7 @@ export function AgentRunPage() {
   const openChat = useOpenChat();
   const [focus, setFocus] = useState<string | null>(null);
   const [scale, setScale] = useState<"auto" | "folded" | "linear">("auto");
+  const [view, setView] = useState<"packed" | "tree">("packed");
   const all = useMemo(() => (data ? laneRows(data.nodes, data.root) : []), [data]);
   const lanes = focus ? branch(all, focus) : all;
   const span = spanOf(lanes);
@@ -235,9 +236,10 @@ export function AgentRunPage() {
       <ChartCard
         title={focus ? `Branch: ${lanes[0]?.node.title || focus}` : "Who ran when"}
         subtitle={
-          folded
-            ? "One lane per agent, in tree order. Idle stretches over 30 minutes are folded into dashed breaks."
-            : "One lane per agent, in tree order. Bars run from start to last activity."
+          (view === "packed"
+            ? "Runs share a row when they don't overlap."
+            : "One row per agent, in tree order.") +
+          (folded ? " Idle stretches over 30 minutes are folded into dashed breaks." : "")
         }
         actions={
           <>
@@ -251,10 +253,19 @@ export function AgentRunPage() {
               </button>
             )}
             <Segmented
+              label="Layout"
+              value={view}
+              options={[
+                { value: "packed", label: "Packed" },
+                { value: "tree", label: "Tree" },
+              ]}
+              onChange={setView}
+            />
+            <Segmented
               label="Time axis"
               value={folded ? "folded" : "linear"}
               options={[
-                { value: "folded", label: "Idle time folded" },
+                { value: "folded", label: "Idle folded" },
                 { value: "linear", label: "Real time" },
               ]}
               onChange={setScale}
@@ -263,7 +274,7 @@ export function AgentRunPage() {
         }
         table={<LaneTable lanes={lanes} />}
       >
-        <ul className="mb-3 flex flex-wrap gap-x-4 gap-y-1 text-xs">
+        <ul className="mb-2 flex flex-wrap gap-x-4 gap-y-1 text-xs">
           {(Object.keys(KIND) as FamilyNode["kind"][])
             .filter((k) => counts[k])
             .map((k) => (
@@ -279,6 +290,7 @@ export function AgentRunPage() {
             lanes={lanes}
             span={span}
             folded={folded}
+            packed={view === "packed"}
             onOpen={(node, event) =>
               node.listed && openChat({ id: node.id, title: node.title, source: node.source as SourceId }, { event })
             }
@@ -311,12 +323,14 @@ function Swimlanes({
   lanes,
   span,
   folded,
+  packed,
   onOpen,
   onFocus,
 }: {
   lanes: Lane[];
   span: [number, number];
   folded: boolean;
+  packed: boolean;
   onOpen: (node: FamilyNode, event: React.MouseEvent) => void;
   onFocus: (id: string) => void;
 }) {
@@ -338,10 +352,14 @@ function Swimlanes({
       .map((seg, i) => (scale.segments[i].left + scale.segments[i].width + seg.left) / 2);
     return { x: scale.x, marks, breaks };
   }, [folded, lanes, lo, hi, span]);
+  if (packed)
+    return (
+      <PackedLanes lanes={lanes} x={x} marks={marks} breaks={breaks} folded={folded} onOpen={onOpen} onFocus={onFocus} />
+    );
   return (
     <div className="text-xs">
       <div className="flex">
-        <div className="w-72 shrink-0" />
+        <div className="w-60 shrink-0" />
         <div className="relative h-5 min-w-0 flex-1 border-b border-[var(--chart-axis)]">
           {marks.map((m) => (
             <span
@@ -367,11 +385,11 @@ function Swimlanes({
           return (
             <div
               key={node.id}
-              className={cn("group flex h-7 items-center", hover === i && "bg-accent/60")}
+              className={cn("group flex h-5 items-center", hover === i && "bg-accent/60")}
               onMouseEnter={() => setHover(i)}
               onMouseLeave={() => setHover(null)}
             >
-              <div className="flex w-72 shrink-0 items-center gap-1.5 pr-2" style={{ paddingLeft: `${Math.min(lane.depth, 6) * 0.75}rem` }}>
+              <div className="flex w-60 shrink-0 items-center gap-1.5 pr-2" style={{ paddingLeft: `${Math.min(lane.depth, 6) * 0.625}rem` }}>
                 {isSource(node.source) ? (
                   <SourceIcon source={node.source} className="h-3.5 w-3.5 shrink-0" />
                 ) : (
@@ -407,7 +425,7 @@ function Swimlanes({
                   <span key={`b${at}`} className="absolute inset-y-0 border-l border-dashed border-[var(--chart-axis)]" style={{ left: `${at}%` }} />
                 ))}
                 <span
-                  className="absolute top-1/2 h-3 -translate-y-1/2 rounded-[4px]"
+                  className="absolute top-1/2 h-2.5 -translate-y-1/2 rounded-[3px]"
                   style={{ left: `${left}%`, width: `max(0.25rem, ${width}%)`, background: seriesColor(KIND[node.kind].slot) }}
                 />
                 {node.status === "running" && (
@@ -415,7 +433,7 @@ function Swimlanes({
                 )}
                 {hover === i && (
                   <div
-                    className="pointer-events-none absolute top-7 z-10 min-w-52 rounded-md border border-border bg-popover px-2.5 py-1.5 shadow-lg"
+                    className="pointer-events-none absolute top-5 z-10 min-w-52 rounded-md border border-border bg-popover px-2.5 py-1.5 shadow-lg"
                     style={left > 55 ? { right: `${100 - left - width}%` } : { left: `${left}%` }}
                   >
                     <p className="font-medium">{node.title || node.id}</p>
@@ -432,6 +450,116 @@ function Swimlanes({
             </div>
           );
         })}
+      </div>
+    </div>
+  );
+}
+
+/**
+ * The whole family at once: the root as a band on top, then every other run
+ * packed into as few rows as fit, labelled inside its bar when there is room.
+ * Hover names a run; click opens it; Shift-click shows its branch only.
+ */
+function PackedLanes({
+  lanes,
+  x,
+  marks,
+  breaks,
+  folded,
+  onOpen,
+  onFocus,
+}: {
+  lanes: Lane[];
+  x: (t: number) => number;
+  marks: { at: number; label: string }[];
+  breaks: number[];
+  folded: boolean;
+  onOpen: (node: FamilyNode, event: React.MouseEvent) => void;
+  onFocus: (id: string) => void;
+}) {
+  const [hover, setHover] = useState<{ lane: Lane; left: number; row: number } | null>(null);
+  const [root, ...rest] = lanes;
+  const rows = useMemo(() => packRows(rest, x), [rest, x]);
+  const all = root ? [[root], ...rows] : rows;
+  const ROW = 1.25; // rem
+  return (
+    <div className="text-xs">
+      <div className="relative h-5 border-b border-[var(--chart-axis)]">
+        {marks.map((m) => (
+          <span
+            key={m.at}
+            className={cn("absolute whitespace-nowrap text-[0.6875rem] text-muted-foreground", !folded && "-translate-x-1/2")}
+            style={{ left: `${m.at}%` }}
+          >
+            {m.label}
+          </span>
+        ))}
+      </div>
+      <div className="relative" style={{ height: `${all.length * ROW + 0.25}rem` }} onMouseLeave={() => setHover(null)}>
+        {marks.map((m) => (
+          <span key={m.at} className="absolute inset-y-0 w-px bg-[var(--chart-grid)]" style={{ left: `${m.at}%` }} />
+        ))}
+        {breaks.map((at) => (
+          <span key={`b${at}`} className="absolute inset-y-0 border-l border-dashed border-[var(--chart-axis)]" style={{ left: `${at}%` }} />
+        ))}
+        {all.map((row, r) =>
+          row.map((lane) => {
+            const start = lane.start!;
+            const left = x(start);
+            const width = Math.max(0.3, x(lane.end ?? start) - left);
+            const { node } = lane;
+            const isRoot = r === 0 && lane === root;
+            return (
+              <button
+                key={node.id}
+                type="button"
+                onClick={(event) => (event.shiftKey ? onFocus(node.id) : onOpen(node, event))}
+                onMouseEnter={() => setHover({ lane, left, row: r })}
+                className={cn(
+                  "absolute flex items-center overflow-hidden rounded-[3px] px-1 text-left text-[0.625rem] leading-none text-white/95 hover:brightness-110",
+                  isRoot && "opacity-60",
+                  !node.listed && "cursor-default",
+                )}
+                style={{
+                  top: `${r * ROW + 0.2}rem`,
+                  height: `${ROW - 0.3}rem`,
+                  left: `${left}%`,
+                  width: `max(0.25rem, ${width}%)`,
+                  background: seriesColor(KIND[node.kind].slot),
+                }}
+                aria-label={node.title || node.id}
+              >
+                {width > 6 && <span className="truncate">{node.title || node.id}</span>}
+                {node.status === "running" && <span className="ccs-working-dot ml-auto shrink-0" />}
+              </button>
+            );
+          }),
+        )}
+        {hover && (
+          <div
+            className="pointer-events-none absolute z-10 min-w-52 max-w-80 rounded-md border border-border bg-popover px-2.5 py-1.5 shadow-lg"
+            style={{
+              top: `${(hover.row + 1) * ROW + 0.2}rem`,
+              ...(hover.left > 55 ? { right: `${100 - hover.left}%` } : { left: `${hover.left}%` }),
+            }}
+          >
+            <p className="flex items-center gap-1.5 font-medium">
+              {isSource(hover.lane.node.source) && (
+                <SourceIcon source={hover.lane.node.source} className="h-3 w-3" />
+              )}
+              {hover.lane.node.title || hover.lane.node.id}
+            </p>
+            <p className="text-muted-foreground">
+              {[KIND[hover.lane.node.kind].label, hover.lane.node.model, hover.lane.node.status, hover.lane.node.device]
+                .filter(Boolean)
+                .join(" · ")}
+            </p>
+            <p className="text-muted-foreground">
+              {formatWhen(hover.lane.node.started_at)}
+              {hover.lane.start != null && hover.lane.end != null && ` · ${formatSpan(hover.lane.end - hover.lane.start)}`}
+            </p>
+          </div>
+        )}
       </div>
     </div>
   );

@@ -113,3 +113,21 @@ export function dateGroup(iso: string | null, now = new Date()): string {
 export function cn(...classes: (string | false | null | undefined)[]): string {
   return classes.filter(Boolean).join(" ");
 }
+
+/**
+ * A moment, as short as it can be while staying exact to the minute:
+ * "7:14 pm" today, "23 Dec, 7:14 pm" this year, "23 Dec 2025, 7:14 pm" before.
+ */
+export function formatWhen(iso: string | null, now = new Date()): string {
+  if (!iso) return "";
+  const date = parseTimestamp(iso);
+  if (Number.isNaN(date.getTime())) return "";
+  const time = date.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  if (date.toDateString() === now.toDateString()) return time;
+  const day = date.toLocaleDateString([], {
+    day: "numeric",
+    month: "short",
+    ...(date.getFullYear() === now.getFullYear() ? {} : { year: "numeric" }),
+  });
+  return `${day}, ${time}`;
+}

@@ -2,7 +2,7 @@ import { Activity, useCallback, useEffect } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { chatRoute } from "@/router";
-import { KEEP_MOUNTED, useTabs } from "@/lib/tabs";
+import { KEEP_MOUNTED, useRecent } from "@/lib/recent";
 import { usePrefs } from "@/lib/prefs";
 import { queries } from "@/lib/queries";
 import type { ChatSearch } from "@/lib/navigation";
@@ -10,25 +10,24 @@ import { SplitPane } from "@/components/SplitPane";
 import { Transcript } from "@/components/TranscriptView";
 
 /**
- * The open chat, plus the last few chats kept mounted but hidden, so switching
- * tabs back keeps scroll position and opened steps without refetching.
+ * The open chat, plus the last few chats viewed kept mounted but hidden, so
+ * going back to one keeps its scroll position and opened steps without
+ * refetching. Older ones are unmounted; their data stays in the query cache.
  */
 export function ChatPage() {
   const { chatId } = chatRoute.useParams();
   const search = chatRoute.useSearch();
-  const shown = useTabs((s) => s.shown);
-  const tabs = useTabs((s) => s.tabs);
-  const recent = useTabs((s) => s.recent);
+  const shown = useRecent((s) => s.shown);
+  const recent = useRecent((s) => s.recent);
 
   useEffect(() => {
     shown(chatId, search.split ? { split: search.split } : undefined);
   }, [chatId, search.split, shown]);
 
-  const open = new Set(tabs.map((t) => t.id));
-  const mounted = [
-    chatId,
-    ...recent.filter((id) => id !== chatId && open.has(id)),
-  ].slice(0, KEEP_MOUNTED);
+  const mounted = [chatId, ...recent.map((r) => r.id).filter((id) => id !== chatId)].slice(
+    0,
+    KEEP_MOUNTED,
+  );
 
   return (
     <>
@@ -36,7 +35,7 @@ export function ChatPage() {
         const active = id === chatId;
         const split = active
           ? search.split
-          : (tabs.find((t) => t.id === id)?.search as ChatSearch | undefined)?.split;
+          : (recent.find((r) => r.id === id)?.search as ChatSearch | undefined)?.split;
         return (
           <Activity key={id} mode={active ? "visible" : "hidden"}>
             <ChatPane id={id} split={split} turn={active ? search.turn : undefined} active={active} />
@@ -60,7 +59,7 @@ function ChatPane({
 }) {
   const navigate = useNavigate();
   const showApprovalReviews = usePrefs((p) => p.showApprovalReviews);
-  const close = useTabs((s) => s.close);
+  const forget = useRecent((s) => s.forget);
   const { data: childOutline } = useQuery({ ...queries.outline(split ?? ""), enabled: !!split });
   const child = childOutline?.session;
 
@@ -91,12 +90,8 @@ function ChatPane({
             onOpenSubagent={openSubagent}
             showApprovalReviews={showApprovalReviews}
             onClose={() => {
-              const next = close(id);
-              void navigate(
-                next
-                  ? { to: "/chat/$chatId", params: { chatId: next } }
-                  : { to: "/" },
-              );
+              forget(id);
+              void navigate({ to: "/" });
             }}
           />
         }

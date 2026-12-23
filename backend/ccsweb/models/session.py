@@ -258,6 +258,9 @@ class SessionSummary(BaseModel):
     ending: Literal["", "usage_limit", "error", "interrupted", "stopped"] = ""
     #: Another agent started this chat (a T3 Code delegate or native subagent).
     started_by_agent: bool = False
+    #: The other transcripts of the same T3 Code thread: it switched provider
+    #: (Claude to Codex, say) and each provider kept its own transcript.
+    thread_chats: list[str] = Field(default_factory=list)
 
 
 class SessionDetail(SessionSummary):

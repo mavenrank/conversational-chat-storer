@@ -7,7 +7,7 @@
 import { createAsyncStoragePersister } from "@tanstack/query-async-storage-persister";
 import type { Query } from "@tanstack/react-query";
 import { del, get, set } from "idb-keyval";
-import { KEEP_MOUNTED, useTabs } from "./tabs";
+import { KEEP_MOUNTED, useRecent } from "./recent";
 
 export const persister = createAsyncStoragePersister({
   storage: {
@@ -34,7 +34,7 @@ export function shouldPersist(query: Query): boolean {
   // The overview and the projects table paint from disk too; they are small.
   if (head === "insights") return id === "overview" || id === "projects";
   if (head !== "session" || !id || !part) return false;
-  if (!useTabs.getState().recent.slice(0, KEEP_MOUNTED).includes(id)) return false;
+  if (!useRecent.getState().recent.slice(0, KEEP_MOUNTED).some((r) => r.id === id)) return false;
   // Only the newest page: a chat read far back can hold megabytes of turns,
   // and the whole cache is rewritten on every save.
   const data = query.state.data as { pages?: unknown[] } | undefined;

@@ -1,5 +1,37 @@
 # History and UI work
 
+## December 23, 2026 — tidy-up and speed
+
+- **Navigation.** Top bar: Chats (default; `/` opens the last chat), Projects,
+  Agents, Machines, Statistics. The counters that sat in the bar, Spending
+  (`/spend` now redirects) and the old Overview live under Statistics as
+  Overview, Trends and Spending. The archive button moved to Settings > Data.
+- **No tabs.** The last 20 chats viewed are remembered and the 4 most recent
+  stay mounted, so switching back is instant; Ctrl+K lists them.
+- **Sidebar.** Two-line rows: who started the run (agent, automation,
+  approval review; nothing for a person), title, time, then project, machine,
+  how it ended and the tool logos (both when a T3 thread used Claude and
+  Codex). Filters folded into one menu plus icon toggles. Right-click a chat
+  for its details: prompts, tokens, cost, models, folder.
+- **How runs ended.** `ending` on every summary: usage limit, error,
+  interrupted, stopped, from the transcript and T3's last run status
+  (`orchestration_v2_projection_runs`, thread id and status only). The Codex
+  scan cache is at version 2, so the first start rescans once.
+- **Chat view.** One-line header (title, project, ending; agents, find,
+  layout and an info menu on the right). Model switches and Claude/Codex
+  hand-offs inside a T3 thread are marked. Delegations are one compact line.
+  Turn metadata shows on hover. The turn rail sits on the left and the whole
+  rail is clickable. The records layout is now paged and virtualized like
+  turns (it used to fetch and render the full transcript).
+- **Timeline.** Packed by default: runs that don't overlap share a row, so a
+  130-run family fits on one screen. The tree view is still there, denser.
+- **Fixes.** The page no longer scrolls away (the reader panel clipped
+  nothing). Times read "7:14 pm", "23 Dec, 7:14 pm", or with the year.
+  Tables are about half as padded. Peers trust only the socket address
+  (`proxy_headers=False`).
+- **Measured.** Opening a chat from the sidebar: 50–200 ms when its outline
+  is warm, about 1.2 s for a 400-turn chat parsed cold.
+
 ## December 23, 2026 — hub plan, steps 6 to 15
 
 - **Long chats.** Turns render in a virtualized list (`@legendapp/list`) that

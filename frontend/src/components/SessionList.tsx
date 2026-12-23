@@ -1,53 +1,28 @@
+import { memo, useCallback, useMemo, useRef, useState, type ReactNode } from "react";
 import {
-  memo,
-  useCallback,
-  useMemo,
-  useRef,
-  useState,
-  type ReactNode,
-} from "react";
-import { usePrefetchChat } from "@/lib/prefetch";
-
-/** Modifier keys decide between this tab and a new browser tab. */
-export type OpenEvent = { ctrlKey?: boolean; metaKey?: boolean; button?: number };
-import {
-  ArchiveRestore,
-  FolderGit2,
   ArrowDownWideNarrow,
-  Bot,
   ChevronDown,
-  GitBranch,
+  FolderGit2,
   Laptop,
   Pin,
   PinOff,
   Search,
-  ShieldCheck,
   SlidersHorizontal,
   X,
 } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
+import { usePrefetchChat } from "@/lib/prefetch";
 import { queries } from "@/lib/queries";
 import type { DeltaMatches, DeviceStatus, SessionSummary } from "@/lib/types";
-import {
-  dateGroup,
-  formatDateTime,
-  formatShortRelative,
-  formatTokens,
-} from "@/lib/format";
-import { clientLabel, SOURCE_STYLE } from "@/lib/sources";
+import { dateGroup, formatShortRelative } from "@/lib/format";
+import { activityOf, isActive } from "@/lib/activity";
 import { cn } from "@/lib/utils";
 import { SourceIcon } from "./SourceIcon";
 import { RunStatus } from "./RunStatus";
 import { RunSpinner } from "./RunSpinner";
-import { activityOf, isActive } from "@/lib/activity";
-import {
-  SidebarContent,
-  SidebarFooter,
-  SidebarHeader,
-  SidebarMenu,
-  SidebarMenuButton,
-  SidebarMenuItem,
-} from "./ui/sidebar";
+import { EndingMark, OriginMark, SourceMarks } from "./RunMarks";
+import { ChatContextMenu } from "./ChatContextMenu";
+import { SidebarContent, SidebarHeader, SidebarMenu, SidebarMenuItem } from "./ui/sidebar";
 import {
   DropdownMenu,
   DropdownMenuCheckboxItem,
@@ -60,6 +35,15 @@ import {
   DropdownMenuTrigger,
 } from "./ui/dropdown-menu";
 
+/** Modifier keys decide between this window and a new browser tab. */
+export type OpenEvent = { ctrlKey?: boolean; metaKey?: boolean; button?: number };
+
+/**
+ * The chat list. Two short lines a chat: the title with when it was last
+ * active (or what it is doing now), then its project and machine with marks
+ * for who started it, how it ended and which tools it used. Everything else
+ * (prompts, tokens, cost, folder) is one right-click away.
+ */
 export function SessionList({
   sessions,
   sources,
@@ -67,12 +51,10 @@ export function SessionList({
   filter,
   onFilterChange,
   activeId,
-  openIds,
   loading,
   includeSubagents,
   onIncludeSubagentsChange,
   onOpen,
-  onPin,
   canSortByLatest,
   onSortByLatest,
 }: {
@@ -82,26 +64,18 @@ export function SessionList({
   filter: string;
   onFilterChange: (value: string) => void;
   activeId: string | null;
-  openIds: string[];
   loading: boolean;
   includeSubagents: boolean;
   onIncludeSubagentsChange: (value: boolean) => void;
   onOpen: (session: SessionSummary, event?: OpenEvent) => void;
-  onPin: (session: SessionSummary) => void;
   canSortByLatest: boolean;
   onSortByLatest: () => void;
 }) {
-  const open = useMemo(() => new Set(openIds), [openIds]);
-  // Rows are memoized, so they get stable handlers that call the latest props.
-  const handlers = useRef({ onOpen, onPin });
-  handlers.current = { onOpen, onPin };
+  // Rows are memoized, so they get a stable handler that calls the latest prop.
+  const handlers = useRef({ onOpen });
+  handlers.current = { onOpen };
   const openRow = useCallback(
-    (session: SessionSummary, event?: OpenEvent) =>
-      handlers.current.onOpen(session, event),
-    [],
-  );
-  const pinRow = useCallback(
-    (session: SessionSummary) => handlers.current.onPin(session),
+    (session: SessionSummary, event?: OpenEvent) => handlers.current.onOpen(session, event),
     [],
   );
   const { data: devices } = useQuery(queries.devices());
@@ -110,14 +84,9 @@ export function SessionList({
   const [device, setDevice] = useState("");
   // "" is every project (Delta's projects, matched by each chat's folder).
   const [project, setProject] = useState("");
-  const [showAutomated, setShowAutomated] = useStoredFlag(
-    "ccsweb.showAutomated",
-  );
+  const [showAutomated, setShowAutomated] = useStoredFlag("ccsweb.showAutomated");
   const localName = devices?.find((d) => d.local)?.name ?? "This device";
-  const automatedCount = useMemo(
-    () => sessions.filter((s) => s.is_automated).length,
-    [sessions],
-  );
+  const automatedCount = useMemo(() => sessions.filter((s) => s.is_automated).length, [sessions]);
   const visible = useMemo(() => {
     const needle = filter.trim().toLowerCase();
     return sessions.filter((s) => {
@@ -137,155 +106,110 @@ export function SessionList({
       );
     });
   }, [sessions, filter, device, localName, showAutomated, project, delta]);
+  const byId = useMemo(() => new Map(sessions.map((s) => [s.id, s])), [sessions]);
+  const find = useCallback((id: string) => byId.get(id), [byId]);
   // Date headings only make sense while rows are in latest-activity order.
   const showGroups = !canSortByLatest && !filter.trim();
-  const runningCount = visible.filter(
-    (session) => session.run_status === "running",
-  ).length;
+  const runningCount = visible.filter((s) => s.run_status === "running").length;
+  const projectName = (s: SessionSummary) => {
+    const link = delta?.sessions[s.id];
+    return (link && delta?.projects[link.project]?.name) || s.project?.name || "";
+  };
 
   return (
     <div className="flex h-full min-w-0 flex-col">
-      <SidebarHeader className="gap-2.5">
-        <div className="flex items-center justify-between">
-          <h2 className="text-[0.8125rem] font-semibold">History</h2>
-          <span className="text-xs tabular-nums text-muted-foreground">
-            {loading
-              ? "Loading…"
-              : `${visible.length.toLocaleString()} ${visible.length === 1 ? "chat" : "chats"}`}
-          </span>
-        </div>
-        <div className="flex items-center gap-1">
-          <SourceFilter value={sources} onChange={onSourcesChange} />
-          {devices && devices.length > 1 && (
-            <DeviceFilter
-              devices={devices}
-              value={device}
-              onChange={setDevice}
-            />
-          )}
-        </div>
-        {delta?.available && (
-          <ProjectFilter
-            delta={delta}
-            sessions={sessions}
-            value={project}
-            onChange={setProject}
-          />
-        )}
-        <div className="flex h-9 items-center gap-2 rounded-md border border-input bg-background px-2.5 focus-within:border-ring">
-          <Search size={14} className="shrink-0 text-muted-foreground" />
+      <SidebarHeader className="gap-1.5 px-2 pb-1.5 pt-2">
+        <div className="flex h-8 items-center gap-1.5 rounded-md border border-input bg-background pl-2 pr-0.5 focus-within:border-ring">
+          <Search size={13} className="shrink-0 text-muted-foreground" />
           <input
             value={filter}
             onChange={(event) => onFilterChange(event.target.value)}
-            placeholder="Search chats"
-            aria-label="Search chats"
+            placeholder={loading ? "Loading chats…" : `Filter ${visible.length.toLocaleString()} chats`}
+            aria-label="Filter chats"
             className="min-w-0 flex-1 bg-transparent text-[0.8125rem] placeholder:text-muted-foreground focus:outline-none"
           />
           {filter && (
             <button
               type="button"
               onClick={() => onFilterChange("")}
-              aria-label="Clear search"
-              className="rounded p-0.5 text-muted-foreground hover:text-foreground"
+              aria-label="Clear filter"
+              className="rounded p-1 text-muted-foreground hover:text-foreground"
             >
               <X size={13} />
             </button>
           )}
+          <FilterMenu
+            sources={sources}
+            onSourcesChange={onSourcesChange}
+            includeSubagents={includeSubagents}
+            onIncludeSubagentsChange={onIncludeSubagentsChange}
+            showAutomated={showAutomated}
+            onShowAutomatedChange={setShowAutomated}
+            automatedCount={automatedCount}
+          />
         </div>
-        <div className="flex min-h-5 items-center justify-between gap-2 text-[0.6875rem] text-muted-foreground">
-          {runningCount > 0 ? (
-            <span
-              className="inline-flex items-center gap-1.5 font-medium text-add"
-              title="Chats with an unfinished turn and recent activity"
-            >
-              <RunSpinner size={12} active />
-              {runningCount} running
-            </span>
-          ) : (
-            <span title="No chat has an unfinished turn with recent activity">
-              Nothing running
-            </span>
+        <div className="flex min-w-0 items-center gap-0.5">
+          <PinnedSources value={sources} onChange={onSourcesChange} />
+          {devices && devices.length > 1 && (
+            <DeviceFilter devices={devices} value={device} onChange={setDevice} />
           )}
-          <button
-            type="button"
-            onClick={onSortByLatest}
-            disabled={!canSortByLatest}
-            title={
-              canSortByLatest
-                ? "Newer activity arrived. Rows stay put until you re-sort."
-                : "Already in latest-activity order"
-            }
-            className={cn(
-              "inline-flex items-center gap-1 rounded px-1 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-              canSortByLatest
-                ? "font-medium text-foreground hover:bg-accent"
-                : "opacity-50",
-            )}
-          >
-            <ArrowDownWideNarrow size={12} />
-            {canSortByLatest ? "New activity · Sort" : "Latest first"}
-          </button>
+          {delta?.available && (
+            <ProjectFilter delta={delta} sessions={sessions} value={project} onChange={setProject} />
+          )}
         </div>
+        {(runningCount > 0 || canSortByLatest) && (
+          <div className="flex items-center justify-between gap-2 px-1 text-[0.6875rem] text-muted-foreground">
+            {runningCount > 0 ? (
+              <span className="inline-flex items-center gap-1.5 font-medium text-add">
+                <RunSpinner size={11} active />
+                {runningCount} running
+              </span>
+            ) : (
+              <span />
+            )}
+            {canSortByLatest && (
+              <button
+                type="button"
+                onClick={onSortByLatest}
+                title="Newer activity arrived. Rows stay put until you re-sort."
+                className="inline-flex items-center gap-1 rounded px-1 font-medium text-foreground hover:bg-accent"
+              >
+                <ArrowDownWideNarrow size={12} />
+                Sort by latest
+              </button>
+            )}
+          </div>
+        )}
       </SidebarHeader>
 
       <SidebarContent>
         {loading && <ListSkeleton />}
-        {!loading && visible.length === 0 && (
-          <Empty>No chats match your search.</Empty>
-        )}
-        <SidebarMenu>
-          {visible.map((session, index) => {
-            const stamp = session.updated_at ?? session.created_at;
-            const group = showGroups ? dateGroup(stamp) : null;
-            const previous = visible[index - 1];
-            const header =
-              group &&
-              (index === 0 ||
-                group !== dateGroup(previous.updated_at ?? previous.created_at))
-                ? group
-                : null;
-            return (
-              <SessionRow
-                key={session.id}
-                session={session}
-                header={header}
-                active={activeId === session.id}
-                isOpen={open.has(session.id)}
-                onOpen={openRow}
-                onPin={pinRow}
-              />
-            );
-          })}
-        </SidebarMenu>
+        {!loading && visible.length === 0 && <Empty>No chats match.</Empty>}
+        <ChatContextMenu find={find}>
+          <SidebarMenu className="gap-0 px-1.5">
+            {visible.map((session, index) => {
+              const stamp = session.updated_at ?? session.created_at;
+              const group = showGroups ? dateGroup(stamp) : null;
+              const previous = visible[index - 1];
+              const header =
+                group &&
+                (index === 0 || group !== dateGroup(previous.updated_at ?? previous.created_at))
+                  ? group
+                  : null;
+              return (
+                <SessionRow
+                  key={session.id}
+                  session={session}
+                  project={projectName(session)}
+                  header={header}
+                  active={activeId === session.id}
+                  onOpen={openRow}
+                />
+              );
+            })}
+          </SidebarMenu>
+        </ChatContextMenu>
       </SidebarContent>
-      <SidebarFooter className="gap-1.5 px-3 py-2.5">
-        <label className="flex cursor-pointer items-center gap-2 text-xs text-muted-foreground">
-          <input
-            type="checkbox"
-            checked={includeSubagents}
-            onChange={(event) => onIncludeSubagentsChange(event.target.checked)}
-            className="accent-[hsl(var(--primary))]"
-          />
-          Include agent runs
-        </label>
-        <label
-          className="flex cursor-pointer items-center gap-2 text-xs text-muted-foreground"
-          title="Chats started by scripts and apps (Cadence, claude -p, codex exec) rather than typed by you"
-        >
-          <input
-            type="checkbox"
-            checked={showAutomated}
-            onChange={(event) => setShowAutomated(event.target.checked)}
-            className="accent-[hsl(var(--primary))]"
-          />
-          Include automated runs
-          {automatedCount > 0 && (
-            <span className="tabular-nums text-muted-foreground/70">
-              {automatedCount.toLocaleString()}
-            </span>
-          )}
-        </label>
-      </SidebarFooter>
     </div>
   );
 }
@@ -306,18 +230,7 @@ function useStoredFlag(key: string) {
 const PINNED_KEY = "ccsweb.pinnedSources";
 const MAX_DEFAULT_PINS = 4;
 
-/**
- * A few pinned sources one click away; every other source lives in the menu.
- * Pins are yours to change, so a tool you stop using can leave the bar instead
- * of the bar growing one button per lab.
- */
-function SourceFilter({
-  value,
-  onChange,
-}: {
-  value: string[];
-  onChange: (value: string[]) => void;
-}) {
+function usePins() {
   const { data: available } = useQuery(queries.sources());
   const [stored, setStored] = useState<string[] | null>(() => {
     try {
@@ -328,10 +241,7 @@ function SourceFilter({
     }
   });
   const sources = useMemo(
-    () =>
-      (available ?? [])
-        .slice()
-        .sort((a, b) => b.session_count - a.session_count),
+    () => (available ?? []).slice().sort((a, b) => b.session_count - a.session_count),
     [available],
   );
   // Until you choose, pin the busiest tools.
@@ -342,27 +252,21 @@ function SourceFilter({
       .slice(0, MAX_DEFAULT_PINS)
       .map((s) => s.id);
   const togglePin = (id: string) => {
-    const next = pinned.includes(id)
-      ? pinned.filter((p) => p !== id)
-      : [...pinned, id];
+    const next = pinned.includes(id) ? pinned.filter((p) => p !== id) : [...pinned, id];
     localStorage.setItem(PINNED_KEY, JSON.stringify(next));
     setStored(next);
   };
+  return { sources, pinned, togglePin };
+}
+
+/** The pinned tools as one-click logo toggles; counts are in their tooltips. */
+function PinnedSources({ value, onChange }: { value: string[]; onChange: (value: string[]) => void }) {
+  const { sources, pinned } = usePins();
+  const shown = sources.filter((s) => pinned.includes(s.id) || value.includes(s.id));
   const toggle = (id: string) =>
     onChange(value.includes(id) ? value.filter((v) => v !== id) : [...value, id]);
-  const shown = sources.filter(
-    (s) => pinned.includes(s.id) || value.includes(s.id),
-  );
-  const hiddenSelected = value.filter(
-    (id) => !shown.some((s) => s.id === id),
-  ).length;
-
   return (
-    <div
-      className="flex min-w-0 flex-1 items-center gap-0.5"
-      role="group"
-      aria-label="Filter by source"
-    >
+    <div className="flex shrink-0 items-center" role="group" aria-label="Show only these tools">
       {shown.map((source) => {
         const selected = value.includes(source.id);
         return (
@@ -371,90 +275,118 @@ function SourceFilter({
             type="button"
             onClick={() => toggle(source.id)}
             aria-pressed={selected}
-            title={`${source.display_name}: ${source.session_count} chats on this machine`}
+            title={`${selected ? "Showing only" : "Show only"} ${source.display_name} (${source.session_count.toLocaleString()} chats)`}
             className={cn(
-              "inline-flex h-7 min-w-0 items-center gap-1 rounded-md px-1.5 text-[0.6875rem] tabular-nums text-muted-foreground transition-colors hover:bg-accent hover:text-foreground",
-              selected && "bg-accent text-foreground",
-              value.length > 0 && !selected && "opacity-50",
+              "inline-flex h-6 w-6 items-center justify-center rounded-md transition-colors hover:bg-accent",
+              selected && "bg-accent",
+              value.length > 0 && !selected && "opacity-40",
             )}
           >
             <SourceIcon source={source.id} className="h-3.5 w-3.5" />
-            {source.session_count}
           </button>
         );
       })}
-      <DropdownMenu>
-        <DropdownMenuTrigger asChild>
-          <button
-            type="button"
-            aria-label="All sources"
-            title="All sources and pins"
-            className={cn(
-              "inline-flex h-7 items-center gap-0.5 rounded-md px-1.5 text-[0.6875rem] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground data-[state=open]:bg-accent",
-              hiddenSelected > 0 && "text-foreground",
-            )}
-          >
-            <SlidersHorizontal size={13} />
-            {hiddenSelected > 0 && <span>+{hiddenSelected}</span>}
-          </button>
-        </DropdownMenuTrigger>
-        <DropdownMenuContent align="start" className="w-60">
-          <DropdownMenuLabel>Show sources</DropdownMenuLabel>
-          {sources.map((source) => (
-            <div key={source.id} className="flex items-center">
-              <DropdownMenuCheckboxItem
-                checked={value.includes(source.id)}
-                onCheckedChange={() => toggle(source.id)}
-                disabled={!source.available}
-                className="flex-1"
-              >
-                <SourceIcon source={source.id} className="h-3.5 w-3.5" />
-                <span className="flex-1">{source.display_name}</span>
-                <span className="text-[0.6875rem] tabular-nums text-muted-foreground">
-                  {source.session_count}
-                </span>
-              </DropdownMenuCheckboxItem>
-              <button
-                type="button"
-                onClick={() => togglePin(source.id)}
-                aria-label={
-                  pinned.includes(source.id)
-                    ? `Unpin ${source.display_name}`
-                    : `Pin ${source.display_name}`
-                }
-                title={
-                  pinned.includes(source.id)
-                    ? "Pinned to the bar. Click to unpin."
-                    : "Pin to the bar"
-                }
-                className={cn(
-                  "ml-0.5 rounded-md p-1.5 hover:bg-accent",
-                  pinned.includes(source.id)
-                    ? "text-foreground"
-                    : "text-muted-foreground/50",
-                )}
-              >
-                {pinned.includes(source.id) ? (
-                  <Pin size={12} />
-                ) : (
-                  <PinOff size={12} />
-                )}
-              </button>
-            </div>
-          ))}
-          {value.length > 0 && (
-            <>
-              <DropdownMenuSeparator />
-              <DropdownMenuItem onSelect={() => onChange([])}>
-                Show every source
-              </DropdownMenuItem>
-            </>
-          )}
-        </DropdownMenuContent>
-      </DropdownMenu>
     </div>
   );
 }
+
+/** Every filter that is not one click away: all tools and pins, agent runs, scripts. */
+function FilterMenu({
+  sources: value,
+  onSourcesChange,
+  includeSubagents,
+  onIncludeSubagentsChange,
+  showAutomated,
+  onShowAutomatedChange,
+  automatedCount,
+}: {
+  sources: string[];
+  onSourcesChange: (value: string[]) => void;
+  includeSubagents: boolean;
+  onIncludeSubagentsChange: (value: boolean) => void;
+  showAutomated: boolean;
+  onShowAutomatedChange: (value: boolean) => void;
+  automatedCount: number;
+}) {
+  const { sources, pinned, togglePin } = usePins();
+  const toggle = (id: string) =>
+    onSourcesChange(value.includes(id) ? value.filter((v) => v !== id) : [...value, id]);
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <button
+          type="button"
+          aria-label="Filters"
+          title="Tools, agent runs and scripted runs"
+          className={cn(
+            "inline-flex h-7 items-center gap-0.5 rounded px-1.5 text-[0.6875rem] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground data-[state=open]:bg-accent",
+            value.length > 0 && "text-foreground",
+          )}
+        >
+          <SlidersHorizontal size={13} />
+          {value.length > 0 && <span className="tabular-nums">{value.length}</span>}
+        </button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className="w-60">
+        <DropdownMenuLabel>Include</DropdownMenuLabel>
+        <DropdownMenuCheckboxItem
+          checked={includeSubagents}
+          onCheckedChange={(checked) => onIncludeSubagentsChange(checked === true)}
+        >
+          <span className="flex-1">Agent runs</span>
+        </DropdownMenuCheckboxItem>
+        <DropdownMenuCheckboxItem
+          checked={showAutomated}
+          onCheckedChange={(checked) => onShowAutomatedChange(checked === true)}
+          title="Chats started by scripts and apps (Cadence, claude -p, codex exec) rather than typed by you"
+        >
+          <span className="flex-1">Scripted runs</span>
+          <span className="text-[0.6875rem] tabular-nums text-muted-foreground">
+            {automatedCount.toLocaleString()}
+          </span>
+        </DropdownMenuCheckboxItem>
+        <DropdownMenuSeparator />
+        <DropdownMenuLabel>Tools · pin to keep one click away</DropdownMenuLabel>
+        {sources.map((source) => (
+          <div key={source.id} className="flex items-center">
+            <DropdownMenuCheckboxItem
+              checked={value.includes(source.id)}
+              onCheckedChange={() => toggle(source.id)}
+              disabled={!source.available}
+              className="flex-1"
+            >
+              <SourceIcon source={source.id} className="h-3.5 w-3.5" />
+              <span className="flex-1">{source.display_name}</span>
+              <span className="text-[0.6875rem] tabular-nums text-muted-foreground">
+                {source.session_count.toLocaleString()}
+              </span>
+            </DropdownMenuCheckboxItem>
+            <button
+              type="button"
+              onClick={() => togglePin(source.id)}
+              aria-label={`${pinned.includes(source.id) ? "Unpin" : "Pin"} ${source.display_name}`}
+              className={cn(
+                "ml-0.5 rounded-md p-1.5 hover:bg-accent",
+                pinned.includes(source.id) ? "text-foreground" : "text-muted-foreground/50",
+              )}
+            >
+              {pinned.includes(source.id) ? <Pin size={12} /> : <PinOff size={12} />}
+            </button>
+          </div>
+        ))}
+        {value.length > 0 && (
+          <>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem onSelect={() => onSourcesChange([])}>Show every tool</DropdownMenuItem>
+          </>
+        )}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
+const CHIP =
+  "inline-flex h-6 min-w-0 items-center gap-1 rounded-md px-1.5 text-[0.6875rem] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground data-[state=open]:bg-accent";
 
 function ProjectFilter({
   delta,
@@ -483,14 +415,11 @@ function ProjectFilter({
         <button
           type="button"
           title="Projects come from Delta, matched by each chat's folder"
-          className={cn(
-            "-mt-1 inline-flex h-7 max-w-full items-center gap-1.5 self-start rounded-md px-1.5 text-[0.6875rem] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground data-[state=open]:bg-accent",
-            value && "text-foreground",
-          )}
+          className={cn(CHIP, "flex-1 justify-start", value && "text-foreground")}
         >
-          <FolderGit2 size={13} className="shrink-0" />
+          <FolderGit2 size={12} className="shrink-0" />
           <span className="truncate">{value ? name(value) : "All projects"}</span>
-          <ChevronDown size={12} className="shrink-0" />
+          <ChevronDown size={11} className="shrink-0" />
         </button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="start" className="max-h-[24rem] w-64 overflow-y-auto">
@@ -502,9 +431,7 @@ function ProjectFilter({
           {counts.map(([id, count]) => (
             <DropdownMenuRadioItem key={id} value={id}>
               <span className="flex-1 truncate">{name(id)}</span>
-              <span className="text-[0.6875rem] tabular-nums text-muted-foreground">
-                {count}
-              </span>
+              <span className="text-[0.6875rem] tabular-nums text-muted-foreground">{count}</span>
             </DropdownMenuRadioItem>
           ))}
         </DropdownMenuRadioGroup>
@@ -533,17 +460,14 @@ function DeviceFilter({
               ? `${offline} ${offline === 1 ? "machine is" : "machines are"} offline`
               : "Every machine is online"
           }
-          className={cn(
-            "inline-flex h-7 max-w-[45%] shrink-0 items-center gap-1 rounded-md px-1.5 text-[0.6875rem] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground data-[state=open]:bg-accent",
-            value && "text-foreground",
-          )}
+          className={cn(CHIP, "max-w-[40%] shrink", value && "text-foreground")}
         >
-          <Laptop size={13} className="shrink-0" />
+          <Laptop size={12} className="shrink-0" />
           <span className="truncate">{value || "All machines"}</span>
-          <ChevronDown size={12} className="shrink-0" />
+          <ChevronDown size={11} className="shrink-0" />
         </button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="w-56">
+      <DropdownMenuContent align="start" className="w-56">
         <DropdownMenuRadioGroup value={value} onValueChange={onChange}>
           <DropdownMenuRadioItem value="">
             <span className="flex-1">All machines</span>
@@ -557,9 +481,7 @@ function DeviceFilter({
             >
               <span className="flex-1 truncate">
                 {d.name}
-                {d.local && (
-                  <span className="text-muted-foreground"> · this PC</span>
-                )}
+                {d.local && <span className="text-muted-foreground"> · this PC</span>}
               </span>
               <span className="text-[0.6875rem] tabular-nums text-muted-foreground">
                 {d.online ? d.session_count : "offline"}
@@ -573,177 +495,99 @@ function DeviceFilter({
 }
 
 /**
- * One history row. Memoized: TanStack Query keeps unchanged sessions as the
- * same objects across refetches, so an update re-renders only the rows that
- * changed. Off-screen rows skip layout and paint (`content-visibility`), which
- * keeps a sidebar of thousands of chats smooth while browser find still works.
+ * One chat. Memoized: TanStack Query keeps unchanged sessions as the same
+ * objects across refetches, so an update re-renders only the rows that
+ * changed. Off-screen rows skip layout and paint (`content-visibility`).
  */
 const SessionRow = memo(function SessionRow({
   session,
+  project,
   header,
   active,
-  isOpen,
   onOpen,
-  onPin,
 }: {
   session: SessionSummary;
+  project: string;
   header: string | null;
   active: boolean;
-  isOpen: boolean;
   onOpen: (session: SessionSummary, event?: OpenEvent) => void;
-  onPin: (session: SessionSummary) => void;
 }) {
-  const style = SOURCE_STYLE[session.source];
   const stamp = session.updated_at ?? session.created_at;
   const prefetch = usePrefetchChat(session.id, session.message_count);
+  const busy = isActive(activityOf(session).state);
   return (
-    <SidebarMenuItem className="[contain-intrinsic-size:auto_52px] [content-visibility:auto]">
+    <SidebarMenuItem className="[contain-intrinsic-size:auto_3rem] [content-visibility:auto]">
       {header && (
-        <div className="px-2 pb-1 pt-3 text-[0.6562rem] font-semibold uppercase tracking-wider text-muted-foreground/70 first:pt-1">
+        <div className="px-2 pb-0.5 pt-2.5 text-[0.625rem] font-semibold uppercase tracking-wider text-muted-foreground/70 first:pt-1">
           {header}
         </div>
       )}
-          <SidebarMenuButton
-            isActive={active}
-            onClick={(event) => onOpen(session, event)}
-            onAuxClick={(event) => {
-              if (event.button === 1) onOpen(session, event);
-            }}
-            onDoubleClick={() => onPin(session)}
-            {...prefetch}
-            title={[
-              session.title,
-              `${style.label}${session.client ? ` via ${clientLabel(session.client)}` : ""}${session.models.length ? ` · ${session.models.join(", ")}` : ""}`,
-              `${formatTokens(session.usage.output_tokens)} tokens generated`,
-              session.cwd,
-              formatDateTime(stamp),
-              session.from_archive
-                ? "The tool no longer has this chat; showing CCS's backup copy."
-                : "",
-            ]
-              .filter(Boolean)
-              .join("\n")}
+      <button
+        type="button"
+        data-chat-id={session.id}
+        aria-current={active ? "true" : undefined}
+        onClick={(event) => onOpen(session, event)}
+        onAuxClick={(event) => {
+          if (event.button === 1) onOpen(session, event);
+        }}
+        {...prefetch}
+        className={cn(
+          "block w-full rounded-md px-2 py-1.5 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+          active ? "bg-sidebar-accent" : "hover:bg-sidebar-accent/60",
+        )}
+      >
+        <span className="flex min-w-0 items-center gap-1.5">
+          <OriginMark session={session} />
+          <span
             className={cn(
-              "px-2.5 py-2",
-              active
-                ? "border-border bg-sidebar-accent"
-                : "hover:bg-sidebar-accent/60",
+              "min-w-0 flex-1 truncate text-[0.8125rem] leading-5",
+              active ? "font-medium text-foreground" : "text-foreground/90",
             )}
           >
-            <div className="flex min-w-0 items-center gap-2">
-              <SourceIcon source={session.source} className="h-3.5 w-3.5" />
-              <span className="min-w-0 flex-1 truncate text-[0.8125rem] font-medium leading-5 text-foreground">
-                {session.title || "Untitled chat"}
+            {session.title || "Untitled chat"}
+          </span>
+          {busy ? (
+            <RunStatus session={session} compact />
+          ) : (
+            <span className="shrink-0 text-[0.6875rem] tabular-nums text-muted-foreground">
+              {formatShortRelative(stamp)}
+            </span>
+          )}
+        </span>
+        <span className="mt-px flex min-w-0 items-center gap-1.5 text-[0.6875rem] leading-4 text-muted-foreground">
+          <span className="min-w-0 truncate" title={session.cwd}>
+            {project || session.automation || "No project"}
+          </span>
+          {session.device && <span className="shrink-0 text-muted-foreground/70">· {session.device}</span>}
+          <span className="ml-auto flex shrink-0 items-center gap-1.5">
+            <EndingMark ending={session.ending} />
+            {session.subagent_count > 0 && (
+              <span className="tabular-nums" title={`${session.subagent_count} agent runs`}>
+                +{session.subagent_count}
               </span>
-              {isActive(activityOf(session).state) ? (
-                <RunStatus session={session} compact />
-              ) : (
-                <span className="shrink-0 text-[0.6875rem] tabular-nums text-muted-foreground">
-                  {formatShortRelative(stamp)}
-                </span>
-              )}
-            </div>
-            <div className="mt-0.5 flex min-w-0 items-center gap-1.5 pl-[1.375rem] text-[0.6875rem] leading-4 text-muted-foreground">
-              {session.is_subagent && (
-                <span className="shrink-0 font-medium text-foreground/80">
-                  Agent
-                </span>
-              )}
-              {session.device && (
-                <span
-                  className="inline-flex shrink-0 items-center gap-0.5"
-                  title={`Recorded on ${session.device}`}
-                >
-                  <Laptop size={11} />
-                  {session.device}
-                  <span aria-hidden="true">·</span>
-                </span>
-              )}
-              {session.is_automated && (
-                <span
-                  className="inline-flex shrink-0 items-center gap-0.5"
-                  title={`Started by ${session.automation || clientLabel(session.client)}, not typed in a chat app`}
-                >
-                  <Bot size={11} />
-                  {session.automation || clientLabel(session.client)}
-                  <span aria-hidden="true">·</span>
-                </span>
-              )}
-              {session.from_archive && (
-                <span
-                  className="inline-flex shrink-0 items-center gap-0.5"
-                  title="The tool no longer has this chat; CCS kept a copy"
-                >
-                  <ArchiveRestore size={11} />
-                  Backup
-                  <span aria-hidden="true">·</span>
-                </span>
-              )}
-              {session.is_approval_review && (
-                <span className="inline-flex shrink-0 items-center gap-0.5">
-                  <ShieldCheck size={11} />
-                  Review
-                  <span aria-hidden="true">·</span>
-                </span>
-              )}
-              {session.is_archived && (
-                <span className="shrink-0">
-                  Archived <span aria-hidden="true">·</span>
-                </span>
-              )}
-              <span className="min-w-0 truncate" title={session.cwd}>
-                {session.project?.name || style.label}
-              </span>
-              {session.user_message_count > 0 && (
-                <span className="shrink-0 tabular-nums text-muted-foreground/70">
-                  · {session.user_message_count}
-                  {session.counts_exact ? "" : "+"} prompt
-                  {session.user_message_count === 1 ? "" : "s"}
-                </span>
-              )}
-              {session.subagent_count > 0 && (
-                <span
-                  className="ml-auto flex shrink-0 items-center gap-0.5"
-                  title={`${session.subagent_count} agent runs`}
-                >
-                  <GitBranch size={11} />
-                  {session.subagent_count}
-                </span>
-              )}
-              {isOpen && !active && (
-                <span
-                  className={cn(
-                    "h-1.5 w-1.5 shrink-0 rounded-full bg-muted-foreground/70",
-                    session.subagent_count > 0 ? "" : "ml-auto",
-                  )}
-                  title="Open in a tab"
-                />
-              )}
-            </div>
-          </SidebarMenuButton>
+            )}
+            <SourceMarks session={session} />
+          </span>
+        </span>
+      </button>
     </SidebarMenuItem>
   );
 });
 
 function Empty({ children }: { children: ReactNode }) {
-  return (
-    <div className="p-4 text-[0.8125rem] text-muted-foreground">{children}</div>
-  );
+  return <div className="p-4 text-[0.8125rem] text-muted-foreground">{children}</div>;
 }
 
 function ListSkeleton() {
   return (
     <div className="space-y-1 p-2" aria-busy="true" aria-label="Loading chats">
       {Array.from({ length: 10 }, (_, index) => (
-        <div key={index} className="space-y-1.5 rounded-lg px-3 py-2.5">
-          <div className="flex items-center gap-2">
-            <div className="h-3.5 w-3.5 animate-pulse rounded-full bg-muted" />
-            <div
-              className="h-3 animate-pulse rounded bg-muted"
-              style={{ width: `${55 + ((index * 17) % 35)}%` }}
-            />
-          </div>
-          <div className="ml-[1.375rem] h-2.5 w-1/3 animate-pulse rounded bg-muted/70" />
+        <div key={index} className="space-y-1.5 rounded-md px-2 py-1.5">
+          <div
+            className="h-3 animate-pulse rounded bg-muted"
+            style={{ width: `${55 + ((index * 17) % 35)}%` }}
+          />
+          <div className="h-2.5 w-1/3 animate-pulse rounded bg-muted/70" />
         </div>
       ))}
     </div>

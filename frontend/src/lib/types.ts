@@ -149,7 +149,15 @@ export interface SessionSummary {
   from_archive: boolean;
   /** What the chat is doing now; absent for idle chats CCS knows little about. */
   activity?: Activity | null;
+  /** How the last turn ended when it did not finish normally. */
+  ending?: Ending;
+  /** Another agent started this chat (a T3 Code delegate or subagent). */
+  started_by_agent?: boolean;
+  /** Other transcripts of the same T3 Code thread, from switching provider. */
+  thread_chats?: string[];
 }
+
+export type Ending = "" | "usage_limit" | "error" | "interrupted" | "stopped";
 
 export interface CostEstimate {
   estimated_usd: number | null;

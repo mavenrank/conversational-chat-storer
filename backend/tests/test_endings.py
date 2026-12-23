@@ -72,7 +72,7 @@ def test_t3_run_status_decides():
 def test_annotate_marks_agent_started_chats():
     snapshot = T3Snapshot(
         threads={
-            "parent": T3Thread(id="parent", chats=["claude:a"], last_run="completed"),
+            "parent": T3Thread(id="parent", chats=["claude:a", "codex:z"], last_run="completed"),
             "child": T3Thread(id="child", chats=["codex:b"], last_run="cancelled"),
         },
         children={
@@ -92,6 +92,7 @@ def test_annotate_marks_agent_started_chats():
     ]
     parent, child = annotate(rows, snapshot)
     assert not parent.started_by_agent and parent.ending == ""
+    assert parent.thread_chats == ["codex:z"] and child.thread_chats == []
     assert child.started_by_agent and child.ending == "stopped"
     # Index rows are shared: never mutated.
     assert rows[1].ending == "" and not rows[1].started_by_agent

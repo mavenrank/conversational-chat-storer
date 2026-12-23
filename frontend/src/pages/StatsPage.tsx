@@ -4,10 +4,21 @@ import { useQuery } from "@tanstack/react-query";
 import { queries } from "@/lib/queries";
 import type { StatsBy, StatsMetric } from "@/lib/types";
 import { Page } from "@/components/Page";
+import { SpendBody } from "@/components/Spend";
+import { StatsOverview } from "./StatsOverview";
 import { ChartCard, Legend, RankBars, Segmented, SeriesTable, StackedBars } from "@/components/charts/Charts";
 import { formatMetric, METRIC_LABEL } from "@/components/charts/scale";
 
+export type StatsView = "overview" | "trends" | "spending";
+
+const VIEWS: { value: StatsView; label: string }[] = [
+  { value: "overview", label: "Overview" },
+  { value: "trends", label: "Trends" },
+  { value: "spending", label: "Spending" },
+];
+
 export interface StatsSearch {
+  view?: StatsView;
   days?: number;
   by?: StatsBy;
   metric?: StatsMetric;
@@ -48,34 +59,57 @@ const BY_NOUN: Record<StatsBy, string> = {
 export function validateStatsSearch(search: Record<string, unknown>): StatsSearch {
   const days = Number(search.days);
   return {
+    view: VIEWS.some((v) => v.value === search.view) ? (search.view as StatsView) : undefined,
     days: RANGES.some((r) => r.value === days) ? days : undefined,
     by: DIMENSIONS.some((d) => d.value === search.by) ? (search.by as StatsBy) : undefined,
     metric: METRICS.some((m) => m.value === search.metric) ? (search.metric as StatsMetric) : undefined,
   };
 }
 
-/** `/stats`: one measure over time, split by one dimension. Every choice is in the URL. */
+/**
+ * `/stats`: the overview (totals, live chats, today, six months), trends (one
+ * measure over time split by one dimension) and spending (subscriptions next
+ * to API value). Every choice is in the URL.
+ */
 export function StatsPage() {
   const search = useSearch({ from: "/stats" });
   const navigate = useNavigate({ from: "/stats" });
   const days = search.days ?? 30;
   const by = search.by ?? "source";
   const metric = search.metric ?? "prompts";
+  const view = search.view ?? "overview";
   const set = (next: Partial<StatsSearch>) =>
     void navigate({ search: (prev) => ({ ...prev, ...next }), replace: true });
 
   return (
     <Page
       title="Statistics"
-      subtitle="Chats on every machine. Prompts, tokens and value count on the day each chat started."
-      actions={<Segmented label="Range" value={days} options={RANGES} onChange={(v) => set({ days: v })} />}
+      subtitle={
+        view === "spending"
+          ? "Subscriptions you paid, next to what the same usage would cost at API prices."
+          : "Every machine. A chat's prompts, tokens and value count on the day it started."
+      }
+      actions={
+        <div className="flex flex-wrap items-center gap-2">
+          {view === "trends" && (
+            <Segmented label="Range" value={days} options={RANGES} onChange={(v) => set({ days: v })} />
+          )}
+          <Segmented label="View" value={view} options={VIEWS} onChange={(v) => set({ view: v })} />
+        </div>
+      }
     >
+      {view === "overview" && <StatsOverview />}
+      {view === "spending" && <SpendBody />}
+      {view === "trends" && (
+        <>
       <div className="mb-4 flex flex-wrap items-center gap-2">
         <Segmented label="Measure" value={metric} options={METRICS} onChange={(v) => set({ metric: v })} />
         <span className="text-xs text-muted-foreground">by</span>
         <Segmented label="Split by" value={by} options={DIMENSIONS} onChange={(v) => set({ by: v })} />
       </div>
       <SeriesChart days={days} by={by} metric={metric} />
+        </>
+      )}
     </Page>
   );
 }

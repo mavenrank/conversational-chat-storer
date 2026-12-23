@@ -5,7 +5,7 @@ import { PersistQueryClientProvider } from "@tanstack/react-query-persist-client
 import { CACHE_BUSTER, MAX_AGE_MS, persister, shouldPersist } from "./lib/persist";
 import { RouterProvider } from "@tanstack/react-router";
 import { router } from "./router";
-import { migrateOldTabs } from "./lib/tabs";
+import { migrateOldTabs } from "./lib/recent";
 
 /*
  * Self-hosted Geist. Fontsource ships the woff2 files inside the package, so

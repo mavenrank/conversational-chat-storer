@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { ArrowLeft, GitBranch, ShieldCheck, X } from "lucide-react";
+import { ArrowLeft, Bot, ShieldCheck, X } from "lucide-react";
 import {
   ResizableHandle,
   ResizablePanel,
@@ -58,7 +58,7 @@ export function SplitPane({
         {rightIsApprovalReview ? (
           <ShieldCheck size={14} className="shrink-0" />
         ) : (
-          <GitBranch size={14} className="shrink-0 text-agent" />
+          <Bot size={14} className="shrink-0 text-agent" />
         )}
         <span className="min-w-0 flex-1 truncate text-xs font-medium">
           {rightTitle}

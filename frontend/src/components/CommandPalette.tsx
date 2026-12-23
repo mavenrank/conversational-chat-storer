@@ -5,19 +5,18 @@ import { ArrowRight, Search } from "lucide-react";
 import type { SessionSummary, SourceId } from "@/lib/types";
 import { rankTitles } from "@/lib/palette";
 import { useOpenChat } from "@/lib/navigation";
-import { useTabs } from "@/lib/tabs";
+import { useRecent } from "@/lib/recent";
 import { formatShortRelative } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { SourceIcon } from "./SourceIcon";
 
 const PAGES = [
-  { to: "/", label: "Overview" },
+  { to: "/", label: "Chats" },
   { to: "/projects", label: "Projects" },
   { to: "/agents", label: "Agents" },
   { to: "/machines", label: "Machines" },
   { to: "/stats", label: "Statistics" },
   { to: "/search", label: "Search" },
-  { to: "/spend", label: "Spending" },
   { to: "/settings", label: "Settings" },
 ] as const;
 
@@ -36,7 +35,7 @@ export function CommandPalette({ sessions }: { sessions: readonly SessionSummary
   const [active, setActive] = useState(0);
   const navigate = useNavigate();
   const openChat = useOpenChat();
-  const tabs = useTabs((s) => s.tabs);
+  const recentChats = useRecent((s) => s.recent);
 
   useEffect(() => {
     function onKey(event: KeyboardEvent) {
@@ -55,9 +54,9 @@ export function CommandPalette({ sessions }: { sessions: readonly SessionSummary
   const items = useMemo<Item[]>(() => {
     const needle = query.trim();
     if (!needle) {
-      // Open tabs first, then the pages.
+      // Recently viewed chats first, then the pages.
       const byId = new Map(sessions.map((s) => [s.id, s]));
-      const recent = tabs
+      const recent = recentChats
         .map((t) => byId.get(t.id))
         .filter((s): s is SessionSummary => !!s)
         .slice(0, 6)
@@ -73,7 +72,7 @@ export function CommandPalette({ sessions }: { sessions: readonly SessionSummary
       })),
       { kind: "search" as const, query: needle },
     ];
-  }, [query, sessions, tabs]);
+  }, [query, sessions, recentChats]);
   useEffect(() => setActive(0), [items]);
 
   const choose = (item: Item | undefined, event?: { ctrlKey?: boolean; metaKey?: boolean }) => {

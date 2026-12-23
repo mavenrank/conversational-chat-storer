@@ -1,14 +1,15 @@
 import { memo, useMemo, useState } from "react";
-import { ArrowUp, Bot, ChevronRight, GitBranch, Link2, ScissorsLineDashed, Terminal } from "lucide-react";
+import { ArrowUp, Bot, ChevronRight, Columns2, Link2, Repeat2, ScissorsLineDashed, Terminal } from "lucide-react";
 import type { Block, Message, Turn, TurnStep } from "@/lib/types";
 import { describeStep, foldSteps, formatSeconds, workSummary, type Folded } from "@/lib/steps";
-import { formatCost, formatTime, formatTokens } from "@/lib/format";
+import { formatCost, formatTokens, formatWhen } from "@/lib/format";
+import { modelLabel, modelList, modelSource, realModels } from "@/lib/models";
 import { cn } from "@/lib/utils";
 import { SourceIcon } from "../SourceIcon";
 import { CopyButton } from "../CopyButton";
 import { Markdown } from "../Markdown";
 import { useLazyBlock } from "../BlockView";
-import { StepFace, StepGlyph, StepRow } from "./StepRow";
+import { StepFace, StepRow } from "./StepRow";
 
 type OpenChild = (id: string, title: string) => void;
 
@@ -39,11 +40,14 @@ export const TurnView = memo(function TurnView({
   messages,
   sessionId,
   onOpenSubagent,
+  switchedFrom,
 }: {
   turn: Turn;
   messages: Record<string, Message>;
   sessionId: string;
   onOpenSubagent?: OpenChild;
+  /** The model the turn before used, when this turn moved to another one. */
+  switchedFrom?: string;
 }) {
   const answer = turn.answer
     .map((ref) => blockAt(messages, ref))
@@ -51,8 +55,9 @@ export const TurnView = memo(function TurnView({
   const answerText = answer.map((b) => b.text).join("\n\n");
 
   return (
-    <article className="turn" data-turn={turn.index}>
+    <article className="group/turn turn" data-turn={turn.index}>
       {turn.compacted_before && <CompactedDivider />}
+      {switchedFrom && realModels(turn.models)[0] && <ModelSwitch from={switchedFrom} to={realModels(turn.models)[0]} />}
       {turn.prompt_kind !== "none" && <Prompt turn={turn} messages={messages} />}
       <Work turn={turn} messages={messages} sessionId={sessionId} onOpenSubagent={onOpenSubagent} />
       {answer.length > 0 && (
@@ -78,12 +83,30 @@ function CompactedDivider() {
   );
 }
 
+/** Where the chat moved to another model, the way T3 Code marks a switch. */
+function ModelSwitch({ from, to }: { from: string; to: string }) {
+  const source = modelSource(to);
+  return (
+    <div
+      className="mb-1 mt-5 flex items-center gap-2 text-[0.6875rem] text-muted-foreground"
+      role="separator"
+      title={`${from} → ${to}`}
+    >
+      <span className="h-px flex-1 bg-border/70" />
+      <Repeat2 size={12} />
+      {source && <SourceIcon source={source} className="h-3 w-3" />}
+      Switched to {modelLabel(to)}
+      <span className="h-px flex-1 bg-border/70" />
+    </div>
+  );
+}
+
 function Prompt({ turn, messages }: { turn: Turn; messages: Record<string, Message> }) {
   const text = promptText(turn, messages);
   const [all, setAll] = useState(false);
   const long = text.split("\n").length > 12 || text.length > 1400;
   return (
-    <div className="group/prompt mb-3 flex flex-col items-end gap-1.5 pt-6">
+    <div className="group/prompt mb-2 flex flex-col items-end gap-1.5 pt-4">
       {turn.prompt_kind === "agent" && (
         <span className="inline-flex items-center gap-1 text-[0.6875rem] text-muted-foreground">
           <Bot size={12} /> From {agentSender(turn, messages)}
@@ -109,7 +132,7 @@ function Prompt({ turn, messages }: { turn: Turn; messages: Record<string, Messa
           title="Copy prompt"
           className="mt-1 opacity-0 transition-opacity group-hover/prompt:opacity-100"
         />
-        <div className="min-w-0 rounded-[0.625rem] bg-user-surface px-3.5 py-2.5 text-[0.875rem] leading-relaxed">
+        <div className="min-w-0 rounded-[0.625rem] bg-user-surface px-3 py-2 text-[0.8125rem] leading-relaxed">
           {turn.prompt_kind === "command" ? (
             <span className="inline-flex items-center gap-1.5 font-mono text-[0.8125rem]">
               <Terminal size={13} className="text-muted-foreground" />
@@ -282,7 +305,11 @@ function FoldedRow({
 
 const PROVIDERS = new Set(["claude", "codex", "gemini", "opencode", "kilocode"]);
 
-/** A task handed to another agent: who, what was asked, what came back. */
+/**
+ * A task handed to another agent, as one line: a robot, the agent's tool,
+ * the task's title, and model, time and state. The prompt and the answer it
+ * sent back open on click; the agent's own chat opens beside.
+ */
 function DelegationCard({
   block,
   blockRef,
@@ -310,7 +337,7 @@ function DelegationCard({
   if (detail.category === "subagent") {
     title = detail.description || detail.agent_type || "Subagent";
     prompt = detail.prompt;
-    who = detail.agent_type || "Subagent";
+    who = detail.agent_type || "";
     child = detail.child_session_id;
     answer = detail.result || result;
   } else if (detail.category === "generic") {
@@ -323,63 +350,72 @@ function DelegationCard({
     model = String(target.model ?? input.model ?? "");
     effort = String(options.reasoningEffort ?? options.effort ?? input.reasoning_effort ?? "");
   }
-  const provider = who.toLowerCase();
+  const provider = who.toLowerCase().replace(/agent$/, "");
+  const source = PROVIDERS.has(provider) ? (provider as "claude") : model ? modelSource(model) : null;
   const running = block.status === "running" || block.status === "pending";
+  const failed = block.status === "error";
+  const meta = [
+    model ? modelLabel(model) : who && !PROVIDERS.has(provider) && who !== title ? who : "",
+    effort,
+    block.duration_ms ? formatSeconds(block.duration_ms) : "",
+  ].filter(Boolean);
 
   return (
-    <div className="my-1.5 rounded-[0.625rem] border border-border/70 bg-card/50 px-3 py-2.5 text-[0.8125rem]">
-      <div className="flex items-center gap-2">
-        {PROVIDERS.has(provider) ? (
-          <SourceIcon source={provider as "claude"} className="h-3.5 w-3.5" />
-        ) : (
-          <StepGlyph icon="agent" />
-        )}
-        <span className="min-w-0 flex-1 truncate font-medium" title={title}>
-          {title}
-        </span>
-        <span className="shrink-0 text-xs text-muted-foreground">
-          {[who && who !== title ? who : "", model, effort].filter(Boolean).join(" · ")}
-          {block.duration_ms ? ` · ${formatSeconds(block.duration_ms)}` : ""}
-          {running ? " · working" : block.status === "error" ? " · failed" : ""}
-        </span>
-      </div>
-      {prompt && (
-        <p
-          className={cn("mt-1.5 whitespace-pre-wrap text-foreground/70", !open && "line-clamp-2")}
+    <div className="my-0.5 rounded-md border border-border/60 bg-card/40 text-[0.8125rem]">
+      <div className="flex min-w-0 items-center gap-1.5 px-2 py-1">
+        <button
+          type="button"
+          onClick={() => {
+            if (!open) lazy.load();
+            setOpen(!open);
+          }}
+          aria-expanded={open}
+          className="flex min-w-0 flex-1 items-center gap-1.5 text-left"
         >
-          {prompt}
-        </p>
-      )}
-      {answer && (
-        <div className={cn("mt-2 border-t border-border/60 pt-2", !open && "line-clamp-3")}>
-          <div className="prose-body text-[0.8125rem]">
-            <Markdown text={answer} />
-          </div>
-        </div>
-      )}
-      <div className="mt-1.5 flex items-center gap-3 text-xs">
-        {(elided || prompt.length > 160 || answer.length > 240) && (
-          <button
-            type="button"
-            onClick={() => {
-              if (!open) lazy.load();
-              setOpen(!open);
-            }}
-            className="text-muted-foreground hover:text-foreground"
-          >
-            {lazy.loading ? "Loading…" : open ? "Show less" : "Show all"}
-          </button>
-        )}
+          <ChevronRight
+            size={12}
+            className={cn("shrink-0 text-muted-foreground transition-transform", open && "rotate-90")}
+          />
+          <Bot size={13} className="shrink-0 text-muted-foreground" />
+          {source && <SourceIcon source={source} className="h-3 w-3" />}
+          <span className="min-w-0 truncate" title={title}>
+            {title}
+          </span>
+        </button>
+        <span className="shrink-0 text-xs tabular-nums text-muted-foreground">{meta.join(" · ")}</span>
+        {running && <span className="ccs-working-dot" title="Working" />}
+        {failed && <span className="shrink-0 text-xs text-destructive">failed</span>}
         {child && onOpenSubagent && (
           <button
             type="button"
             onClick={() => onOpenSubagent(child!, title)}
-            className="inline-flex items-center gap-1 text-muted-foreground hover:text-foreground"
+            aria-label="Open this agent's chat beside"
+            title="Open this agent's chat beside"
+            className="shrink-0 rounded p-0.5 text-muted-foreground hover:bg-accent hover:text-foreground"
           >
-            <GitBranch size={12} /> Open beside
+            <Columns2 size={13} />
           </button>
         )}
       </div>
+      {open && (
+        <div className="space-y-2 border-t border-border/60 px-2.5 py-2">
+          {lazy.loading && <p className="text-xs text-muted-foreground">Loading…</p>}
+          {prompt && (
+            <div>
+              <p className="mb-0.5 text-[0.6875rem] text-muted-foreground">Asked</p>
+              <p className="whitespace-pre-wrap text-foreground/80">{prompt}</p>
+            </div>
+          )}
+          {answer && (
+            <div>
+              <p className="mb-0.5 text-[0.6875rem] text-muted-foreground">Answered</p>
+              <div className="prose-body text-[0.8125rem]">
+                <Markdown text={answer} />
+              </div>
+            </div>
+          )}
+        </div>
+      )}
     </div>
   );
 }
@@ -388,8 +424,8 @@ function Footer({ turn, answer, sessionId }: { turn: Turn; answer: string; sessi
   const cost = formatCost(turn.cost_usd);
   const at = turn.ended_at ?? turn.started_at;
   return (
-    <div className="group/footer mt-1.5 flex min-h-6 items-center gap-2 text-[0.6875rem] tabular-nums text-muted-foreground/80">
-      {turn.models.length > 0 && <span className="truncate">{turn.models.join(", ")}</span>}
+    <div className="group/footer mt-1 flex min-h-6 items-center gap-2 text-[0.6875rem] tabular-nums text-muted-foreground/80 opacity-0 transition-opacity delay-300 duration-200 focus-within:opacity-100 group-hover/turn:opacity-100">
+      {modelList(turn.models) && <span className="truncate">{modelList(turn.models)}</span>}
       {turn.output_tokens > 0 && (
         <span className="inline-flex items-center gap-0.5" title={`${turn.output_tokens.toLocaleString()} output tokens`}>
           <ArrowUp size={10} strokeWidth={2.5} />
@@ -397,8 +433,8 @@ function Footer({ turn, answer, sessionId }: { turn: Turn; answer: string; sessi
         </span>
       )}
       {cost && <span title="Standard API price">≈ {cost}</span>}
-      {at && <time title={at}>{formatTime(at)}</time>}
-      <span className="ml-auto flex items-center opacity-0 transition-opacity group-hover/footer:opacity-100">
+      {at && <time dateTime={at}>{formatWhen(at)}</time>}
+      <span className="ml-auto flex items-center">
         {answer && <CopyButton value={answer} title="Copy answer" />}
         <CopyButton
           value={() => `${location.origin}/chat/${encodeURIComponent(sessionId)}?turn=${turn.index}`}

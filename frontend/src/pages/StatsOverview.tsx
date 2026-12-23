@@ -6,7 +6,7 @@ import { usePrefs } from "@/lib/prefs";
 import { activityOf, isActive } from "@/lib/activity";
 import type { StatsMetric } from "@/lib/types";
 import { ChatRow } from "@/components/ChatRow";
-import { Empty, Page, Panel } from "@/components/Page";
+import { Empty, Panel } from "@/components/Page";
 import {
   CalendarHeatmap,
   ChartCard,
@@ -16,6 +16,7 @@ import {
   StatTile,
 } from "@/components/charts/Charts";
 import { formatMetric, METRIC_LABEL } from "@/components/charts/scale";
+import { formatTokens } from "@/lib/format";
 
 const METRICS: { value: StatsMetric; label: string }[] = [
   { value: "prompts", label: "Prompts" },
@@ -24,8 +25,8 @@ const METRICS: { value: StatsMetric; label: string }[] = [
   { value: "cost", label: "API value" },
 ];
 
-/** `/`: what is running now, today against the week before, and the last six months. */
-export function HomePage() {
+/** Statistics' first view: all-time totals, what runs now, today, the last six months. */
+export function StatsOverview() {
   const navigate = useNavigate();
   const { includeSubagents, showApprovalReviews } = usePrefs();
   // The same listing the sidebar loads, so this costs no request.
@@ -33,6 +34,12 @@ export function HomePage() {
     queries.sessions({ sources: undefined, includeSubagents, includeApprovalReviews: showApprovalReviews }),
   );
   const { data: overview } = useQuery(queries.overview());
+  const { data: stats } = useQuery(queries.stats());
+  const { data: costs } = useQuery(queries.costs());
+  // Not money spent: what the same tokens would cost on each lab's API.
+  const apiValue =
+    costs && costs.updated_at != null ? costs.recorded_usd + (costs.estimated_usd ?? 0) : null;
+  const partial = !!costs && (costs.running || costs.unpriced_sessions > 0);
   const [metric, setMetric] = useState<StatsMetric>("prompts");
 
   const { live, recent } = useMemo(() => {
@@ -72,15 +79,33 @@ export function HomePage() {
   );
 
   return (
-    <Page
-      title="Overview"
-      subtitle={
-        today
-          ? `${today.active_chats} chats active today · ${today.agents} agent runs started`
-          : "Every chat on every machine"
-      }
-    >
       <div className="space-y-4">
+        {stats && (
+          <Panel title="All time">
+            <dl className="grid grid-cols-2 gap-x-6 gap-y-2 px-1 pb-1 text-xs sm:grid-cols-3 lg:grid-cols-6">
+              <Total label="Chats" value={stats.session_count.toLocaleString()} />
+              <Total
+                label="Messages"
+                value={`${stats.message_count.toLocaleString()}${stats.message_count_is_complete ? "" : "+"}`}
+                hint={stats.message_count_is_complete ? undefined : "Still counting older Codex chats"}
+              />
+              <Total label="Output tokens" value={formatTokens(stats.output_tokens)} />
+              <Total label="Thinking tokens" value={formatTokens(stats.thinking_tokens)} />
+              <Total
+                label="Input and cached"
+                value={formatTokens(stats.input_tokens + stats.cached_tokens)}
+                hint="Context sent again on each request counts every time"
+              />
+              {costs && apiValue != null && (
+                <Total
+                  label="API value"
+                  value={`$${Math.round(apiValue).toLocaleString()}${partial ? "+" : ""}`}
+                  hint={`What this usage would cost at API prices, not money spent. Recorded by tools $${costs.recorded_usd.toFixed(2)}, estimated from tokens $${(costs.estimated_usd ?? 0).toFixed(2)}.${costs.unpriced_sessions ? ` ${costs.unpriced_sessions} chats still unpriced.` : ""}`}
+                />
+              )}
+            </dl>
+          </Panel>
+        )}
         {live.length > 0 && (
           <Panel title={`Live now · ${live.length}`}>
             <div className="grid gap-x-3 md:grid-cols-2">
@@ -138,6 +163,14 @@ export function HomePage() {
           </Panel>
         </div>
       </div>
-    </Page>
+  );
+}
+
+function Total({ label, value, hint }: { label: string; value: string; hint?: string }) {
+  return (
+    <div title={hint}>
+      <dt className="text-muted-foreground">{label}</dt>
+      <dd className="mt-0.5 text-base font-semibold tabular-nums tracking-tight">{value}</dd>
+    </div>
   );
 }

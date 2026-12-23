@@ -4,7 +4,7 @@ import {
   FileDiff,
   FilePlus,
   FileText,
-  GitBranch,
+  Bot,
   Search,
   Terminal,
   Wrench,
@@ -325,7 +325,7 @@ function describe(
         tone: "agent",
         icon: (
           <Glyph className="text-agent">
-            <GitBranch size={13} />
+            <Bot size={13} />
           </Glyph>
         ),
         label: (
@@ -433,7 +433,7 @@ export function ToolBody({
                 )
               }
             >
-              <GitBranch size={13} className="text-agent" />
+              <Bot size={13} className="text-agent" />
               Open full transcript in split pane
             </Button>
           )}

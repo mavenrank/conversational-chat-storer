@@ -5,8 +5,8 @@ import type { Message } from "@/lib/types";
 import {
   formatCost,
   formatDuration,
-  formatTime,
   formatTokens,
+  formatWhen,
 } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { BlockView } from "./BlockView";
@@ -105,7 +105,7 @@ export const MessageView = memo(function MessageView({
           <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[0.6875rem] tabular-nums text-muted-foreground">
             {message.started_at && (
               <time title={message.started_at}>
-                {formatTime(message.started_at)}
+                {formatWhen(message.started_at)}
               </time>
             )}
             {duration && <span>{duration}</span>}

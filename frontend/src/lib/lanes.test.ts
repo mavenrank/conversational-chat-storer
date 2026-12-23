@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { branch, foldedScale, formatSpan, laneRows, spanOf } from "./lanes";
+import { branch, foldedScale, formatSpan, laneRows, packRows, spanOf } from "./lanes";
 import type { FamilyNode } from "./types";
 
 const node = (id: string, parent: string | null, start: string, end: string): FamilyNode => ({
@@ -73,4 +73,16 @@ test("the folded scale squeezes idle gaps and keeps bursts in order", () => {
   assert.ok(x(a.end!) - x(a.start!) > 25);
   assert.ok(x(b.end!) - x(b.start!) > 25);
   assert.ok(x(b.start!) > x(a.end!));
+});
+
+test("packing puts runs that do not overlap on one row", () => {
+  const lanes = laneRows(nodes, "root").slice(1); // a, a1, b
+  const [lo, hi] = spanOf(lanes)!;
+  const x = (t: number) => ((t - lo) / (hi - lo)) * 100;
+  const rows = packRows(lanes, x);
+  // a1 overlaps a; b starts after both end.
+  assert.deepEqual(
+    rows.map((row) => row.map((lane) => lane.node.id)),
+    [["a", "b"], ["a1"]],
+  );
 });

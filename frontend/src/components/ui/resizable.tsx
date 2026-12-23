@@ -17,7 +17,14 @@ export function ResizablePanelGroup({
   );
 }
 
-export const ResizablePanel = Panel;
+/**
+ * The library's panel scrolls its own content (`overflow: auto`). Pages and
+ * chats scroll inside themselves, so a panel that could scroll too let a wheel
+ * at the end of a chat move the whole page away. Panels never scroll here.
+ */
+export function ResizablePanel({ style, ...props }: ComponentProps<typeof Panel>) {
+  return <Panel style={{ overflow: "hidden", ...style }} {...props} />;
+}
 
 export function ResizableHandle({
   className,

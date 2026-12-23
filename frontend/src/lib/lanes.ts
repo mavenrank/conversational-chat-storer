@@ -134,3 +134,25 @@ export function foldedScale(lanes: Lane[], minGap = 30 * 60_000) {
   };
   return { x, segments };
 }
+
+/**
+ * Pack lanes into as few rows as possible: a run goes on the first row where
+ * it starts after the previous bar ends (by axis position, so folded time
+ * packs too). A family of a hundred agents run in batches fits on a screen.
+ */
+export function packRows(lanes: Lane[], x: (t: number) => number, gap = 0.6): Lane[][] {
+  const rows: { end: number; lanes: Lane[] }[] = [];
+  const timed = lanes
+    .filter((lane) => lane.start != null)
+    .sort((a, b) => (a.start ?? 0) - (b.start ?? 0));
+  for (const lane of timed) {
+    const left = x(lane.start!);
+    const right = Math.max(left + 0.3, x(lane.end ?? lane.start!));
+    const row = rows.find((r) => r.end + gap <= left);
+    if (row) {
+      row.lanes.push(lane);
+      row.end = right;
+    } else rows.push({ end: right, lanes: [lane] });
+  }
+  return rows.map((r) => r.lanes);
+}

@@ -1,14 +1,20 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { LegendList, type LegendListRef } from "@legendapp/list/react";
-import { FileQuestion, RotateCw } from "lucide-react";
-import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
+import { ArrowRightLeft, FileQuestion, RotateCw } from "lucide-react";
+import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useOpenChat } from "@/lib/navigation";
+import { lastModel, modelLabel, realModels } from "@/lib/models";
+import type { SessionSummary, SourceId } from "@/lib/types";
+import { SOURCE_STYLE } from "@/lib/sources";
+import { parseTimestamp } from "@/lib/format";
+import { SourceIcon } from "../SourceIcon";
 import { queries } from "@/lib/queries";
 import { useChatTail, usePageVisible } from "@/lib/tail";
-import { useTabs } from "@/lib/tabs";
 import { isNotFound } from "@/lib/api";
 import type { Message, Turn } from "@/lib/types";
 import { ChatHeader, Notice, TranscriptSkeleton } from "../TranscriptView";
 import { TurnView } from "./TurnView";
+import { MessageView } from "../MessageView";
 import { Minimap } from "./Minimap";
 import { FindBar } from "./FindBar";
 
@@ -26,8 +32,11 @@ export function ChatView({
   showApprovalReviews = false,
   onClose,
   initialTurn,
+  layout = "turns",
 }: {
   sessionId: string;
+  /** Turns (prompt, work, answer) or every record as stored, from the same pages. */
+  layout?: "turns" | "records";
   /** Open at this turn instead of the newest. */
   initialTurn?: number;
   compact?: boolean;
@@ -68,13 +77,6 @@ export function ChatView({
     () => (earliest > 0 ? turns.filter((t) => t.index !== 0) : turns),
     [turns, earliest],
   );
-
-  // Chats outside the history list (delegated runs, agent runs) name their
-  // tab from their own header.
-  const title = outline.data?.session.title;
-  useEffect(() => {
-    if (title) useTabs.getState().retitle(new Map([[sessionId, title]]));
-  }, [sessionId, title]);
 
   // Follow the agent while this chat is on screen.
   const visible = usePageVisible();
@@ -134,7 +136,7 @@ export function ChatView({
               onClick={onClose}
               className="rounded-md border border-border px-3 py-1.5 text-xs font-medium text-foreground hover:bg-accent"
             >
-              Close tab
+              Back to chats
             </button>
           )}
         </div>
@@ -160,17 +162,30 @@ export function ChatView({
 
   const data = outline.data.session;
   const hidden = Math.max(0, earliest - 1);
+  const headers = outline.data.turns;
+  /** The model the previous turn ended on, when this turn starts on another. */
+  const switchedFrom = (index: number) => {
+    const before = index > 0 ? lastModel(realModels(headers[index - 1]?.models ?? [])) : undefined;
+    const now = realModels(headers[index]?.models ?? [])[0];
+    return before && now && before !== now && modelLabel(before) !== modelLabel(now)
+      ? before
+      : undefined;
+  };
 
   const header = (
     <div className="mx-auto w-full max-w-[48rem] px-5">
-      {firstTurn && (
-        <TurnView
-          turn={firstTurn}
-          messages={messages}
-          sessionId={sessionId}
-          onOpenSubagent={onOpenSubagent}
-        />
-      )}
+      <ThreadSwitches session={data} side="before" />
+      {firstTurn &&
+        (layout === "records" ? (
+          <Records turn={firstTurn} messages={messages} sessionId={sessionId} onOpenSubagent={onOpenSubagent} />
+        ) : (
+          <TurnView
+            turn={firstTurn}
+            messages={messages}
+            sessionId={sessionId}
+            onOpenSubagent={onOpenSubagent}
+          />
+        ))}
       {earliest > 0 && (
         <div className="my-6 flex items-center gap-3 text-xs text-muted-foreground">
           <span className="h-px flex-1 bg-border" />
@@ -214,19 +229,35 @@ export function ChatView({
             ref={list}
             data={shown}
             keyExtractor={(turn) => String(turn.index)}
-            renderItem={({ item }) => (
+            renderItem={({ item }) =>
+              layout === "records" ? (
+                <div className="mx-auto w-full max-w-[60rem]">
+                  <Records
+                    turn={item}
+                    messages={messages}
+                    sessionId={sessionId}
+                    onOpenSubagent={onOpenSubagent}
+                  />
+                </div>
+              ) : (
               <div className="mx-auto w-full max-w-[48rem] px-5">
                 <TurnView
                   turn={item}
                   messages={messages}
                   sessionId={sessionId}
                   onOpenSubagent={onOpenSubagent}
+                  switchedFrom={switchedFrom(item.index)}
                 />
               </div>
-            )}
+              )
+            }
             extraData={messages}
             ListHeaderComponent={header}
-            ListFooterComponent={<div className="h-12" />}
+            ListFooterComponent={
+              <div className="mx-auto w-full max-w-[48rem] px-5 pb-12">
+                <ThreadSwitches session={data} side="after" />
+              </div>
+            }
             estimatedItemSize={320}
             initialScrollAtEnd={initialTurn === undefined}
             maintainScrollAtEnd
@@ -244,5 +275,84 @@ export function ChatView({
         />
       </div>
     </section>
+  );
+}
+
+/** A listed chat from any history listing already in memory. */
+function useListed(ids: readonly string[]): SessionSummary[] {
+  const client = useQueryClient();
+  const found: SessionSummary[] = [];
+  for (const [, rows] of client.getQueriesData<SessionSummary[]>({ queryKey: ["sessions"] })) {
+    for (const row of rows ?? []) if (ids.includes(row.id) && !found.includes(row)) found.push(row);
+  }
+  return ids.map((id) => found.find((row) => row.id === id)).filter((r): r is SessionSummary => !!r);
+}
+
+/**
+ * When a T3 Code thread switched provider (Claude to Codex, say), each tool
+ * kept its own transcript. The switch is marked where it happened: at the
+ * top for the transcripts before this one, at the end for those after.
+ */
+function ThreadSwitches({ session, side }: { session: SessionSummary; side: "before" | "after" }) {
+  const openChat = useOpenChat();
+  const others = useListed(session.thread_chats ?? []);
+  const started = session.created_at ? parseTimestamp(session.created_at).getTime() : 0;
+  const shown = others.filter((other) => {
+    const at = other.created_at ? parseTimestamp(other.created_at).getTime() : 0;
+    return side === "before" ? at < started : at >= started;
+  });
+  if (shown.length === 0) return null;
+  return (
+    <div className={side === "before" ? "pt-4" : "pt-2"}>
+      {shown.map((other) => (
+        <button
+          key={other.id}
+          type="button"
+          onClick={(event) => openChat(other, { event })}
+          className="flex w-full items-center gap-2 py-1.5 text-[0.6875rem] text-muted-foreground hover:text-foreground"
+          title={other.title}
+        >
+          <span className="h-px flex-1 bg-border/70" />
+          <ArrowRightLeft size={12} />
+          <SourceIcon source={other.source as SourceId} className="h-3 w-3" />
+          {side === "before" ? "Continued from" : "Continued in"} {SOURCE_STYLE[other.source].label}
+          {other.models[0] ? ` (${modelLabel(other.models[0])})` : ""}
+          <span className="h-px flex-1 bg-border/70" />
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/** Every record a turn covers, as stored: the "every record" layout. */
+function Records({
+  turn,
+  messages,
+  sessionId,
+  onOpenSubagent,
+}: {
+  turn: Turn;
+  messages: Record<string, Message>;
+  sessionId: string;
+  onOpenSubagent?: (id: string, title: string) => void;
+}) {
+  const rows: [number, Message][] = [];
+  for (let index = turn.first; index <= turn.last; index++) {
+    const message = messages[index];
+    if (message) rows.push([index, message]);
+  }
+  return (
+    <>
+      {rows.map(([index, message], k) => (
+        <MessageView
+          key={index}
+          message={message}
+          messageIndex={index}
+          sessionId={sessionId}
+          continued={k > 0 && rows[k - 1][1].role === message.role && message.role !== "user"}
+          onOpenSubagent={onOpenSubagent}
+        />
+      ))}
+    </>
   );
 }

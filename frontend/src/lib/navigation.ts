@@ -1,8 +1,8 @@
-/** Opening chats: in this tab, as a pinned tab, or in a new browser tab. */
+/** Opening chats: here, or in a new browser tab. */
 
 import { useCallback } from "react";
 import { useNavigate } from "@tanstack/react-router";
-import { chatPath, useTabs } from "./tabs";
+import { chatPath, savedSearch } from "./recent";
 import type { SessionSummary } from "./types";
 
 type Opening = Pick<SessionSummary, "id" | "title" | "source">;
@@ -21,19 +21,16 @@ export function useOpenChat() {
   return useCallback(
     (
       chat: Opening,
-      options: { pin?: boolean; event?: { ctrlKey?: boolean; metaKey?: boolean; button?: number } } = {},
+      options: { event?: { ctrlKey?: boolean; metaKey?: boolean; button?: number } } = {},
     ) => {
       if (wantsNewBrowserTab(options.event)) {
         window.open(chatPath(chat.id), "_blank", "noopener");
         return;
       }
-      const store = useTabs.getState();
-      store.open(chat, options.pin);
-      const saved = store.tabs.find((t) => t.id === chat.id)?.search;
       void navigate({
         to: "/chat/$chatId",
         params: { chatId: chat.id },
-        search: (saved ?? {}) as ChatSearch,
+        search: savedSearch(chat.id) as ChatSearch,
       });
     },
     [navigate],

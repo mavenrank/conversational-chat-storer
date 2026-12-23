@@ -1,6 +1,6 @@
 import { describe, test } from "node:test";
 import assert from "node:assert/strict";
-import { formatRelative, parseTimestamp } from "./format";
+import { formatRelative, formatWhen, parseTimestamp } from "./format";
 
 describe("chat timestamps", () => {
   test("legacy UTC, explicit UTC and offsets describe the same instant", () => {
@@ -12,5 +12,18 @@ describe("chat timestamps", () => {
   test("invalid and future dates do not masquerade as active chats", () => {
     assert.equal(formatRelative("invalid"), "");
     assert.notEqual(formatRelative(new Date(Date.now() + 86_400_000).toISOString()), "just now");
+  });
+});
+
+describe("formatWhen", () => {
+  const now = new Date(2026, 11, 23, 21, 0);
+  test("today shows only hours and minutes", () => {
+    const text = formatWhen(new Date(2026, 11, 23, 19, 14, 30).toISOString(), now);
+    assert.match(text, /7:14/);
+    assert.doesNotMatch(text, /30|Dec|2026/);
+  });
+  test("earlier this year adds the day, another year adds the year", () => {
+    assert.match(formatWhen(new Date(2026, 10, 2, 8, 5).toISOString(), now), /Nov.*8:05/);
+    assert.match(formatWhen(new Date(2025, 10, 2, 8, 5).toISOString(), now), /2025.*8:05/);
   });
 });

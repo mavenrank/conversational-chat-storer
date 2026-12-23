@@ -1,152 +1,173 @@
-import { useMemo, useState } from "react";
-import { ChevronRight, Columns2, GitBranch, GitFork, ShieldCheck } from "lucide-react";
+import { useMemo } from "react";
+import { Bot, Columns2, CornerLeftUp, GanttChart, GitFork, ShieldCheck } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { queries } from "@/lib/queries";
 import { useOpenChat } from "@/lib/navigation";
-import type { FamilyNode, SourceId } from "@/lib/types";
+import type { FamilyNode, SessionSummary, SourceId } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { SourceIcon } from "../SourceIcon";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from "../ui/dropdown-menu";
 
 const SOURCES = new Set(["claude", "codex", "gemini", "opencode", "kilocode"]);
 
 /**
- * Where this chat sits among the agents that worked with it: a breadcrumb
- * from the chat that started it all, and the whole tree below that root.
+ * The agents that worked with this chat, behind one header button: the chat
+ * it was started from, and the whole tree below the chat that started it all.
+ * Nothing here takes room from the conversation until asked for.
  */
-export function FamilyPanel({
+export function FamilyMenu({
   sessionId,
   onOpenBeside,
+  reviews = [],
 }: {
   sessionId: string;
-  onOpenBeside?: (id: string, title: string) => void;
+  onOpenBeside?: (id: string, title: string, isApprovalReview?: boolean) => void;
+  /** Codex approval reviews of this chat, when they are shown. */
+  reviews?: SessionSummary[];
 }) {
   const { data } = useQuery(queries.family(sessionId));
-  const [open, setOpen] = useState(false);
   const openChat = useOpenChat();
 
-  const { path, depth } = useMemo(() => {
+  const { parent, depth } = useMemo(() => {
     const byId = new Map<string, FamilyNode>();
     const children = new Map<string, FamilyNode[]>();
     for (const node of data?.nodes ?? []) {
       byId.set(node.id, node);
       if (node.parent) children.set(node.parent, [...(children.get(node.parent) ?? []), node]);
     }
-    const path: FamilyNode[] = [];
-    let at = byId.get(sessionId);
-    while (at?.parent && path.length < 20) {
-      at = byId.get(at.parent);
-      if (at) path.unshift(at);
-    }
+    const self = byId.get(sessionId);
     const depth = new Map<string, number>();
     const walk = (id: string, d: number) => {
       depth.set(id, d);
       for (const child of children.get(id) ?? []) walk(child.id, d + 1);
     };
     if (data) walk(data.root, 0);
-    return { path, depth };
+    return { parent: self?.parent ? byId.get(self.parent) : undefined, depth };
   }, [data, sessionId]);
 
-  if (!data || data.nodes.length < 2) return null;
-  const others = data.nodes.length - 1;
-  const running = data.nodes.filter((n) => n.status === "running").length;
-  const ordered = data.nodes.filter((n) => depth.has(n.id));
-
-  const open_ = (node: FamilyNode, event?: React.MouseEvent) => {
+  const nodes = data && data.nodes.length > 1 ? data.nodes.filter((n) => depth.has(n.id)) : [];
+  if (nodes.length === 0 && reviews.length === 0) return null;
+  const others = Math.max(0, nodes.length - 1);
+  const running = nodes.filter((n) => n.status === "running").length;
+  const open = (node: FamilyNode, event?: React.MouseEvent) => {
     if (!node.listed) return;
     if (event?.shiftKey && onOpenBeside) onOpenBeside(node.id, node.title);
     else openChat({ id: node.id, title: node.title, source: node.source as SourceId }, { event });
   };
 
   return (
-    <div className="mt-1.5 text-xs text-muted-foreground">
-      {path.length > 0 && (
-        <nav aria-label="Started from" className="mb-1 flex min-w-0 flex-wrap items-center gap-1">
-          {path.map((node) => (
-            <span key={node.id} className="inline-flex min-w-0 items-center gap-1">
-              <button
-                type="button"
-                onClick={(e) => open_(node, e)}
-                disabled={!node.listed}
-                className="max-w-[16rem] truncate rounded px-1 py-0.5 hover:bg-accent hover:text-foreground disabled:hover:bg-transparent"
-                title={node.title}
-              >
-                {node.title || "Untitled"}
-              </button>
-              <ChevronRight size={11} className="shrink-0" />
-            </span>
-          ))}
-        </nav>
+    <>
+      {parent?.listed && (
+        <button
+          type="button"
+          onClick={(e) => open(parent, e)}
+          title={`Started from “${parent.title || "Untitled"}”`}
+          aria-label="Open the chat this one was started from"
+          className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
+        >
+          <CornerLeftUp size={14} />
+        </button>
       )}
-      <button
-        type="button"
-        onClick={() => setOpen(!open)}
-        aria-expanded={open}
-        className="inline-flex items-center gap-1.5 rounded py-1 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-      >
-        <ChevronRight size={12} className={cn("transition-transform", open && "rotate-90")} />
-        <GitBranch size={12} />
-        {others} {others === 1 ? "agent" : "agents"} in this family
-        {running > 0 && <span className="text-foreground">· {running} running</span>}
-      </button>
-      <Link
-        to="/agents/$chatId"
-        params={{ chatId: data.root }}
-        className="ml-2 text-xs text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
-      >
-        Timeline
-      </Link>
-      {open && (
-        <ul className="mt-1 max-h-[22rem] overflow-y-auto rounded-md border border-border/70 bg-card/40 py-1">
-          {ordered.map((node) => (
-            <li key={node.id}>
-              <div
-                className={cn(
-                  "group/node flex items-center gap-1.5 py-1 pr-2",
-                  node.id === sessionId && "bg-accent/60 text-foreground",
-                )}
-                style={{ paddingLeft: `${0.5 + (depth.get(node.id) ?? 0) * 1}rem` }}
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <button
+            type="button"
+            title={`${others} ${others === 1 ? "agent" : "agents"} in this family${running ? `, ${running} running` : ""}`}
+            className="inline-flex h-7 shrink-0 items-center gap-1 rounded-md px-1.5 text-xs tabular-nums text-muted-foreground hover:bg-accent hover:text-foreground data-[state=open]:bg-accent"
+          >
+            <Bot size={14} />
+            {others > 0 && others}
+            {running > 0 && <span className="ccs-working-dot" aria-hidden />}
+          </button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end" className="w-[min(26rem,90vw)] p-0">
+          {nodes.length > 0 && data && (
+            <div className="flex items-center justify-between border-b border-border px-2.5 py-1.5 text-xs text-muted-foreground">
+              <span>
+                {others} {others === 1 ? "agent" : "agents"}
+                {running > 0 && ` · ${running} running`}
+              </span>
+              <Link
+                to="/agents/$chatId"
+                params={{ chatId: data.root }}
+                className="inline-flex items-center gap-1 hover:text-foreground"
               >
-                <button
-                  type="button"
-                  onClick={(e) => open_(node, e)}
-                  onAuxClick={(e) => open_(node, e)}
-                  disabled={!node.listed}
-                  title={node.listed ? "Open (Shift: beside, Ctrl: new browser tab)" : "Not in this machine's history"}
-                  className="flex min-w-0 flex-1 items-center gap-1.5 text-left hover:text-foreground disabled:cursor-default disabled:opacity-60"
-                >
-                  {SOURCES.has(node.source) ? (
-                    <SourceIcon source={node.source as SourceId} className="h-3 w-3 shrink-0" />
-                  ) : (
-                    <span className="h-3 w-3 shrink-0" />
+                <GanttChart size={12} /> Timeline
+              </Link>
+            </div>
+          )}
+          <ul className="max-h-[min(28rem,60vh)] overflow-y-auto py-1 text-xs">
+            {nodes.map((node) => (
+              <li key={node.id}>
+                <div
+                  className={cn(
+                    "group/node flex items-center gap-1.5 py-1 pr-2 text-muted-foreground",
+                    node.id === sessionId && "bg-accent/60 text-foreground",
                   )}
-                  {node.kind === "fork" && <GitFork size={11} className="shrink-0" />}
-                  {node.kind === "review" && <ShieldCheck size={11} className="shrink-0" />}
-                  <span className="truncate">{node.title || "Untitled"}</span>
-                </button>
-                <span className="shrink-0 tabular-nums">
-                  {[node.kind === "delegate" ? "delegated" : "", node.model].filter(Boolean).join(" · ")}
-                </span>
-                {node.status === "running" && <span className="ccs-working-dot" title="Running" />}
-                {(node.status === "failed" || node.status === "error") && (
-                  <span className="text-destructive">failed</span>
-                )}
-                {node.listed && onOpenBeside && node.id !== sessionId && (
+                  style={{ paddingLeft: `${0.625 + (depth.get(node.id) ?? 0) * 0.875}rem` }}
+                >
                   <button
                     type="button"
-                    onClick={() => onOpenBeside(node.id, node.title)}
-                    aria-label="Open beside"
-                    title="Open beside"
-                    className="shrink-0 rounded p-0.5 opacity-0 hover:bg-accent hover:text-foreground group-hover/node:opacity-100"
+                    onClick={(e) => open(node, e)}
+                    disabled={!node.listed}
+                    title={
+                      node.listed
+                        ? "Open (Shift: beside, Ctrl: new browser tab)"
+                        : "Not in this machine's history"
+                    }
+                    className="flex min-w-0 flex-1 items-center gap-1.5 text-left hover:text-foreground disabled:cursor-default disabled:opacity-60"
                   >
-                    <Columns2 size={12} />
+                    {SOURCES.has(node.source) ? (
+                      <SourceIcon source={node.source as SourceId} className="h-3 w-3 shrink-0" />
+                    ) : (
+                      <span className="h-3 w-3 shrink-0" />
+                    )}
+                    {node.kind === "fork" && <GitFork size={11} className="shrink-0" />}
+                    {node.kind === "review" && <ShieldCheck size={11} className="shrink-0" />}
+                    <span className="truncate text-foreground/90">{node.title || "Untitled"}</span>
                   </button>
-                )}
-              </div>
-            </li>
-          ))}
-        </ul>
-      )}
-    </div>
+                  {node.model && <span className="shrink-0 tabular-nums">{node.model}</span>}
+                  {node.status === "running" && <span className="ccs-working-dot" title="Running" />}
+                  {(node.status === "failed" || node.status === "error") && (
+                    <span className="text-destructive">failed</span>
+                  )}
+                  {node.listed && onOpenBeside && node.id !== sessionId && (
+                    <button
+                      type="button"
+                      onClick={() => onOpenBeside(node.id, node.title)}
+                      aria-label="Open beside"
+                      title="Open beside"
+                      className="shrink-0 rounded p-0.5 opacity-0 hover:bg-accent hover:text-foreground group-hover/node:opacity-100"
+                    >
+                      <Columns2 size={12} />
+                    </button>
+                  )}
+                </div>
+              </li>
+            ))}
+            {reviews.length > 0 && onOpenBeside && (
+              <>
+                <li className="px-2.5 pb-0.5 pt-2 text-[0.6875rem] text-muted-foreground">
+                  Approval reviews
+                </li>
+                {reviews.map((review) => (
+                  <li key={review.id}>
+                    <button
+                      type="button"
+                      onClick={() => onOpenBeside(review.id, review.title, true)}
+                      className="flex w-full items-center gap-1.5 px-2.5 py-1 text-left text-muted-foreground hover:bg-accent hover:text-foreground"
+                    >
+                      <ShieldCheck size={11} className="shrink-0" />
+                      <span className="truncate">{review.title}</span>
+                    </button>
+                  </li>
+                ))}
+              </>
+            )}
+          </ul>
+        </DropdownMenuContent>
+      </DropdownMenu>
+    </>
   );
 }
