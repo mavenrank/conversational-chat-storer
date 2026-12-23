@@ -20,6 +20,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import logging
 import re
 import secrets
 import threading
@@ -38,6 +39,7 @@ from ccsweb.archive import ArchiveWorker
 from ccsweb.config import device_name, get_settings
 from ccsweb.export.markdown import session_to_markdown
 from ccsweb.fts import SearchIndex
+from ccsweb.hub import HubSync, snapshot_manifest
 from ccsweb.index import Indexer
 from ccsweb.lazy import elide_session, locate_block
 from ccsweb.links import AgentRun, Family, family, runs
@@ -51,6 +53,7 @@ from ccsweb.sources.t3state import T3State
 from ccsweb.turns import Turn, TurnHeader, build_turns, header, mark_running
 
 router = APIRouter(prefix="/api")
+logger = logging.getLogger(__name__)
 
 _registry = Registry.from_settings()
 # Prices come from public lists kept under ~/.ccsweb/prices and refreshed daily.
@@ -78,14 +81,35 @@ _backups = ArchiveWorker(_archive, _registry, _indexer.initial_done)
 _search = SearchIndex(get_settings().archive_root.parent / "search.sqlite")
 
 
+# The other hub's archive, pulled into ours while both are awake (see ccsweb.hub).
+_hubsync = HubSync(
+    _archive,
+    device_name(),
+    lambda: [p for p in _registry.peers if p.hub],
+    _registry.public,
+    _indexer.initial_done,
+)
+
+
 # New copies can bring back chats a tool deleted, and the toolbar shows backup state.
 def _backed_up(result) -> None:
     if result.added or result.updated:
         _registry.index.touch()
         _search.poke()
+    try:
+        # A weekly dated copy of the manifest, outside anything the hubs write.
+        snapshot_manifest(_archive, get_settings().archive_root.parent / "manifests")
+    except OSError:
+        logger.warning("Could not copy the archive manifest", exc_info=True)
+
+
+def _caught_up(_copied: int) -> None:
+    _registry.index.touch()
+    _search.poke()
 
 
 _backups.on_done = _backed_up
+_hubsync.on_done = _caught_up
 
 
 def _held_from_search() -> set[str]:
@@ -102,6 +126,7 @@ def start_background() -> None:
     _backups.start()
     _prices.start()
     _delta.start()
+    _hubsync.start()
     _search.start(
         lambda: {e.id: e.content_hash for e in _archive.load_index().values()},
         _archive.load,
@@ -115,6 +140,7 @@ def stop_background() -> None:
     _backups.stop()
     _prices.stop()
     _delta.stop()
+    _hubsync.stop()
     _search.stop()
 
 
@@ -1112,6 +1138,44 @@ def archive_stats() -> ArchiveStatsOut:
         )
     )
     return ArchiveStatsOut(**_archive.stats(), only_in_archive=rescued)
+
+
+@router.get("/hub/archive")
+def hub_archive(request: Request) -> Response:
+    """This hub's archive manifest for the other hub: ids, hashes and listing rows.
+
+    Private chats are left out. Read-only, like everything other machines see.
+    """
+    try:
+        info = _archive.index_path.stat()
+        stamp = f"{info.st_mtime_ns}.{info.st_size}"
+    except OSError:
+        stamp = "none"
+    etag = f'W/"hub.{_BOOT}.{stamp}"'
+    if request.headers.get("if-none-match") == etag:
+        return Response(status_code=304, headers={"ETag": etag})
+    entries = _archive.load_index()
+    keep = {s.id for s in _registry.public(_archive.summaries().values())}
+    body = {
+        "device": device_name(),
+        "entries": [
+            {"id": e.id, "content_hash": e.content_hash, "summary": e.summary}
+            for e in entries.values()
+            if e.id in keep and e.summary
+        ],
+    }
+    return Response(json.dumps(body), media_type="application/json", headers={"ETag": etag})
+
+
+@router.get("/hub/archive/{session_id:path}")
+def hub_archived_session(session_id: str) -> Response:
+    """One archived chat for the other hub, exactly as stored here."""
+    if _registry.is_private(session_id):
+        raise HTTPException(status_code=404, detail="session not found")
+    detail = _archive.load(session_id)
+    if detail is None or not _registry.public([detail]):
+        raise HTTPException(status_code=404, detail="session not found")
+    return Response(detail.model_dump_json(), media_type="application/json")
 
 
 @router.post("/archive/run", response_model=ArchiveStatsOut)

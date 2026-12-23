@@ -7,20 +7,34 @@ import argparse
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Run the ccsweb API server.")
-    parser.add_argument("--host", default="127.0.0.1")
+    parser.add_argument(
+        "--host",
+        action="append",
+        help="address to listen on; repeat for more than one (default 127.0.0.1). "
+        "Never 0.0.0.0: give each address, loopback and tailnet, explicitly.",
+    )
     parser.add_argument("--port", type=int, default=8787)
     parser.add_argument("--reload", action="store_true")
     args = parser.parse_args()
+    hosts = args.host or ["127.0.0.1"]
 
     from ipaddress import ip_address
 
     from ccsweb.config import access_token, allowed_clients
 
-    try:
-        loopback = ip_address(args.host).is_loopback
-    except ValueError:
-        loopback = args.host == "localhost"
-    if not loopback and not access_token() and not allowed_clients():
+    def loopback(host: str) -> bool:
+        try:
+            return ip_address(host).is_loopback
+        except ValueError:
+            return host == "localhost"
+
+    for host in hosts:
+        try:
+            if ip_address(host).is_unspecified:
+                parser.error(f"refusing to listen on {host}: name each address instead")
+        except ValueError:
+            pass
+    if not all(loopback(h) for h in hosts) and not access_token() and not allowed_clients():
         parser.error(
             "refusing to serve chat history on a network address without access control: "
             "list trusted Tailscale IPs in CCSWEB_ALLOW_FROM (or ~/.ccsweb/allow), "
@@ -29,16 +43,31 @@ def main() -> None:
 
     import uvicorn
 
-    uvicorn.run(
-        "ccsweb.api.app:app",
-        host=args.host,
-        port=args.port,
-        reload=args.reload,
-        # Access control trusts the socket address only. Uvicorn would otherwise
-        # take X-Forwarded-For from loopback (or anyone, if FORWARDED_ALLOW_IPS=*),
-        # letting a forwarded header pose as an allowed machine.
-        proxy_headers=False,
-    )
+    # Access control trusts the socket address only. Uvicorn would otherwise
+    # take X-Forwarded-For from loopback (or anyone, if FORWARDED_ALLOW_IPS=*),
+    # letting a forwarded header pose as an allowed machine.
+    if len(hosts) == 1 or args.reload:
+        uvicorn.run(
+            "ccsweb.api.app:app",
+            host=hosts[0],
+            port=args.port,
+            reload=args.reload,
+            proxy_headers=False,
+        )
+        return
+
+    import socket
+
+    # One server on several exact addresses (loopback plus the tailnet IP). Each
+    # request knows which socket it came in on; see require_token in api/app.py.
+    sockets = []
+    for host in hosts:
+        family = socket.AF_INET6 if ":" in host else socket.AF_INET
+        sock = socket.socket(family, socket.SOCK_STREAM)
+        sock.bind((host, args.port))
+        sockets.append(sock)
+    config = uvicorn.Config("ccsweb.api.app:app", port=args.port, proxy_headers=False)
+    uvicorn.Server(config).run(sockets=sockets)
 
 
 if __name__ == "__main__":

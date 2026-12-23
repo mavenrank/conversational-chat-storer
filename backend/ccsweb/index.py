@@ -297,8 +297,16 @@ class Indexer:
         return changed
 
     def _peer_loop(self, peer) -> None:
+        handed_over = False
         while not self._stop.is_set():
-            if peer.enabled:
+            if peer.enabled and peer.suppressed():
+                # Its hub has it: show the hub's copies instead of a stale listing.
+                if not handed_over:
+                    peer.mark_handed_over()
+                    self.index.replace((peer.name, "*"), [])
+                    handed_over = True
+            elif peer.enabled:
+                handed_over = False
                 self.refresh_peer(peer)
             self._stop.wait(peer.list_ttl_seconds)
 

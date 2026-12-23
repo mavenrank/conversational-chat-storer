@@ -20,10 +20,12 @@ from __future__ import annotations
 import json
 import logging
 import threading
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
 from collections import OrderedDict
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -77,6 +79,17 @@ class Peer:
     timeout_seconds: float = 60
     #: A disabled peer keeps its last listing but is not polled.
     enabled: bool = True
+    #: The other machine is a hub too: its archive is pulled (see ccsweb.hub).
+    hub: bool = False
+    #: Poll this machine only while that hub has been unreachable for a while;
+    #: otherwise its chats arrive through the hub, so it is asked only once.
+    fallback_via: str = ""
+    #: Set by the registry: whether polling is handed to ``fallback_via`` now.
+    suppressed: Callable[[], bool] = field(default=lambda: False, repr=False)
+    #: When the last run of failed polls began (``None`` while it answers).
+    unreachable_since: float | None = field(default=None, init=False)
+    #: It has answered at least once since this server started.
+    answered: bool = field(default=False, init=False)
     _lock: threading.Lock = field(default_factory=threading.Lock, init=False, repr=False)
     _details: OrderedDict[str, tuple[str, SessionDetail]] = field(
         default_factory=OrderedDict, init=False
@@ -84,6 +97,8 @@ class Peer:
     _status: PeerStatus | None = field(default=None, init=False)
 
     def __post_init__(self) -> None:
+        self._hub_etag: str | None = None
+        self._hub_listing: dict | None = None
         self.url = self.url.rstrip("/")
         self._status = PeerStatus(self.name, self.url)
         self._seen_version: str | None = None
@@ -104,14 +119,20 @@ class Peer:
     # HTTP -------------------------------------------------------------------
 
     def _get(self, path: str, params: dict[str, Any] | None = None) -> Any:
+        return self._get_with(path, {}, params)[0]
+
+    def _get_with(
+        self, path: str, headers: dict[str, str], params: dict[str, Any] | None = None
+    ) -> tuple[Any, str | None]:
         query = f"?{urllib.parse.urlencode(params, doseq=True)}" if params else ""
-        request = urllib.request.Request(f"{self.url}{path}{query}")
+        request = urllib.request.Request(f"{self.url}{path}{query}", headers=headers)
         if self.token:
             request.add_header("Authorization", f"Bearer {self.token}")
         with urllib.request.urlopen(request, timeout=self.timeout_seconds) as response:
             # Newer peers name their version on every answer, so no extra request.
             self._seen_version = response.headers.get("X-CCS-Version")
-            return json.loads(response.read().decode("utf-8"))
+            body = json.loads(response.read().decode("utf-8"))
+            return body, response.headers.get("ETag")
 
     # Listing ----------------------------------------------------------------
 
@@ -134,8 +155,12 @@ class Peer:
             with self._lock:
                 self._status.online = False
                 self._status.error = _describe(exc)
+                if self.unreachable_since is None:
+                    self.unreachable_since = time.monotonic()
             return None
         with self._lock:
+            self.unreachable_since = None
+            self.answered = True
             self._status.online = True
             self._status.error = None
             self._status.session_count = sum(
@@ -145,6 +170,42 @@ class Peer:
             self._status.version = self._seen_version or self._status.version
         return sessions
 
+    def mark_handed_over(self) -> None:
+        """Not polled while ``fallback_via`` answers; its chats come through that hub."""
+        with self._lock:
+            self._status.online = False
+            self._status.error = f"Reached through {self.fallback_via}"
+
+    # Hub to hub --------------------------------------------------------------
+
+    def archive_listing(self) -> dict:
+        """The other hub's archive manifest (``ccsweb.hub``); empty from older peers."""
+        headers = {"If-None-Match": self._hub_etag} if self._hub_etag else {}
+        try:
+            raw, etag = self._get_with("/api/hub/archive", headers)
+        except urllib.error.HTTPError as exc:
+            if exc.code == 304 and self._hub_listing is not None:
+                return self._hub_listing
+            if exc.code == 404:
+                return {"entries": []}
+            raise PeerUnavailable(f"{self.name}: {_describe(exc)}") from exc
+        except (OSError, ValueError) as exc:
+            raise PeerUnavailable(f"{self.name} is offline or not running CCS") from exc
+        self._hub_listing, self._hub_etag = raw, etag
+        return raw
+
+    def archived_session(self, remote_id: str) -> SessionDetail | None:
+        """One chat from the other hub's archive, by its id there."""
+        try:
+            raw = self._get(f"/api/hub/archive/{urllib.parse.quote(remote_id, safe='')}")
+        except urllib.error.HTTPError as exc:
+            if exc.code == 404:
+                return None
+            raise PeerUnavailable(f"{self.name}: {_describe(exc)}") from exc
+        except (OSError, ValueError) as exc:
+            raise PeerUnavailable(f"{self.name} is offline or not running CCS") from exc
+        return SessionDetail.model_validate(raw)
+
     def status(self) -> PeerStatus:
         with self._lock:
             return PeerStatus(**vars(self._status))
@@ -153,6 +214,9 @@ class Peer:
 
     def get_session(self, remote_id: str, version: str = "") -> SessionDetail | None:
         """Full transcript by the peer's own global id (``source:native``)."""
+        if self.suppressed():
+            # Asked through the hub only; the archive copy answers instead.
+            raise PeerUnavailable(f"{self.name} is reached through {self.fallback_via}")
         with self._lock:
             cached = self._details.get(remote_id)
             if cached and version and cached[0] == version:
@@ -215,6 +279,8 @@ def load_peers(path: Path) -> list[Peer]:
             # A fragile machine can be polled rarely ("poll_seconds": 300).
             peer.list_ttl_seconds = float(entry.get("poll_seconds", peer.list_ttl_seconds))
             peer.enabled = bool(entry.get("enabled", True))
+            peer.hub = bool(entry.get("hub", False))
+            peer.fallback_via = str(entry.get("fallback_via", "") or "")
             peers.append(peer)
         except (KeyError, TypeError, ValueError):
             continue

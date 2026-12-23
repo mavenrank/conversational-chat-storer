@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import logging
 import threading
+import time
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 
@@ -61,6 +62,26 @@ class Registry:
     _hidden: set[str] = field(default_factory=set, init=False, repr=False)
     _locks: dict[str, threading.Lock] = field(default_factory=dict, init=False, repr=False)
     _guard: threading.Lock = field(default_factory=threading.Lock, init=False, repr=False)
+
+    #: How long a hub must stay unreachable before its fallback machines are polled.
+    fallback_after: float = 900.0
+
+    def __post_init__(self) -> None:
+        for peer in self.peers:
+            self.wire(peer)
+
+    def wire(self, peer: Peer) -> None:
+        """Hand ``peer``'s polling to its hub while that hub answers."""
+        if peer.fallback_via:
+            peer.suppressed = lambda peer=peer: not self._hub_down(peer.fallback_via)
+
+    def _hub_down(self, name: str) -> bool:
+        hub = next((p for p in self.peers if p.name == name), None)
+        if hub is None or not hub.enabled:
+            return True
+        if hub.unreachable_since is None:
+            return False  # answering, or not asked yet: wait for it
+        return time.monotonic() - hub.unreachable_since >= self.fallback_after
 
     @classmethod
     def from_settings(cls, settings: Settings | None = None) -> Registry:
