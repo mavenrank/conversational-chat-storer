@@ -133,6 +133,14 @@ export interface SessionSummary {
   source_path: string;
   /** Machine that recorded the chat; null means this one. */
   device: string | null;
+  /** App that started it, as the tool records it ("t3-code", "Codex Desktop"). */
+  client: string;
+  /** Started by a script or another program, not typed in a chat app. */
+  is_automated: boolean;
+  /** For automated chats, what ran it ("Cadence comparison", "claude -p"). */
+  automation: string;
+  /** The tool no longer has it; served from CCS's own backup. */
+  from_archive: boolean;
 }
 
 export interface CostEstimate {
@@ -145,6 +153,12 @@ export interface CostEstimate {
   is_stale: boolean;
   complete: boolean;
   rates_verified_at: string;
+  /** Plan-only models the API does not sell (Codex's approval reviewer). */
+  included_models: string[];
+  /** Priced from token totals at one model's base rate. */
+  approximate: boolean;
+  /** The tool recorded no token usage. */
+  no_usage: boolean;
 }
 
 export interface CostStats {
@@ -154,9 +168,12 @@ export interface CostStats {
   processed_sessions: number;
   estimated_sessions: number;
   unpriced_sessions: number;
+  approximate_sessions: number;
+  no_usage_sessions: number;
   failed_sessions: number;
   error: string | null;
   unpriced_models: string[];
+  included_models: string[];
   updated_at: string | null;
   running: boolean;
   rates_verified_at: string;
@@ -205,19 +222,24 @@ export interface Stats {
   by_model: Record<string, number>;
 }
 
+export interface ArchiveRun {
+  started_at: string;
+  finished_at: string;
+  added: number;
+  updated: number;
+  unchanged: number;
+  failed: number;
+  skipped: number;
+}
+
 export interface ArchiveStats {
   session_count: number;
   by_source: Record<string, number>;
   root: string;
   size_bytes: number;
-}
-
-export interface ArchiveResult {
-  added: number;
-  updated: number;
-  unchanged: number;
-  failed: number;
-  errors: string[];
+  last_run: ArchiveRun | null;
+  /** Chats the tools no longer have; history shows them from the backup. */
+  only_in_archive: number;
 }
 
 export interface DeviceStatus {

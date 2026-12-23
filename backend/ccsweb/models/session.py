@@ -162,6 +162,14 @@ class CostEstimate(BaseModel):
     is_stale: bool = False
     complete: bool = False
     rates_verified_at: str = ""
+    #: Models a subscription includes that the API does not sell (Codex's
+    #: approval reviewer). Their requests are neither priced nor missing.
+    included_models: list[str] = Field(default_factory=list)
+    #: Priced from the chat's token totals at one model's base rate, because
+    #: the tool kept no per-request usage (or another machine sent only totals).
+    approximate: bool = False
+    #: The tool recorded no token usage for this chat, so there is nothing to price.
+    no_usage: bool = False
 
 
 class SessionSummary(BaseModel):
@@ -213,6 +221,19 @@ class SessionSummary(BaseModel):
     is_fork: bool = False
     fork_of: str | None = None
     fork_count: int = 0
+
+    #: The app that started the chat, exactly as the tool records it: Claude
+    #: Code's ``entrypoint`` (``t3-code``, ``claude-desktop``, ``cli``,
+    #: ``sdk-cli``) or Codex's ``originator`` (``T3 Code``, ``Codex Desktop``,
+    #: ``codex-tui``, ``codex_exec``). Empty when the tool does not say.
+    client: str = ""
+    #: Started by a script or another program (``claude -p``, the Agent SDK,
+    #: ``codex exec``, an app driving Codex) rather than typed in a chat app.
+    is_automated: bool = False
+    #: For automated chats, what ran it: ``Cadence comparison``, ``claude -p``.
+    automation: str = ""
+    #: The tool no longer has this chat; it is served from CCS's own archive.
+    from_archive: bool = False
 
     #: Where the data came from on disk, shown in the UI and used for debugging.
     source_path: str = ""

@@ -17,6 +17,7 @@ from ccsweb.pricing.estimates import (
     claude_requests,
     codex_requests,
     estimate,
+    estimate_totals,
     rates,
     transcript_requests,
 )
@@ -26,7 +27,7 @@ from ccsweb.sources.codex_history import SEPARATOR as CODEX_HISTORY
 logger = logging.getLogger(__name__)
 
 
-CACHE_VERSION = 3
+CACHE_VERSION = 5
 
 
 class CostService:
@@ -127,8 +128,11 @@ class CostService:
                 "processed_sessions": 0,
                 "estimated_sessions": 0,
                 "unpriced_sessions": 0,
+                "approximate_sessions": 0,
+                "no_usage_sessions": 0,
                 "failed_sessions": 0,
                 "unpriced_models": [],
+                "included_models": [],
                 "updated_at": None,
                 **self._stats,
                 "running": self._running,
@@ -201,26 +205,40 @@ class CostService:
             "processed_sessions": 0,
             "estimated_sessions": 0,
             "unpriced_sessions": 0,
+            "approximate_sessions": 0,
+            "no_usage_sessions": 0,
             "failed_sessions": 0,
             "unpriced_models": [],
+            "included_models": [],
             "updated_at": None,
         }
         estimated = 0.0
+        free: set[str] = set()
+
+        def tally(priced: CostEstimate) -> None:
+            nonlocal estimated
+            if priced.estimated_usd is not None:
+                estimated += priced.estimated_usd
+                stats["estimated_sessions"] += 1
+            if priced.approximate and priced.estimated_usd is not None:
+                stats["approximate_sessions"] += 1
+            if priced.no_usage:
+                stats["no_usage_sessions"] += 1
+            if not priced.complete:
+                stats["unpriced_sessions"] += 1
+            unknown.update(priced.unpriced_models)
+            free.update(priced.included_models)
+
         unknown = set()
         live_ids = set()
         for summary in sessions:
             if summary.device is not None and summary.usage.cost_usd is None:
-                # Another machine priced its own files; take its result as-is.
-                priced = summary.cost_estimate
-                if priced is not None:
-                    if priced.estimated_usd is not None:
-                        estimated += priced.estimated_usd
-                        stats["estimated_sessions"] += 1
-                    if not priced.complete:
-                        stats["unpriced_sessions"] += 1
-                    unknown.update(priced.unpriced_models)
-                    with self._lock:
-                        self._remote[summary.id] = priced
+                # Another machine prices its own files; an older or busy one may
+                # send only totals, which still give an approximate figure.
+                priced = summary.cost_estimate or estimate_totals(summary)
+                tally(priced)
+                with self._lock:
+                    self._remote[summary.id] = priced
                 stats["processed_sessions"] += 1
                 continue
             if summary.usage.cost_usd is not None:
@@ -237,7 +255,7 @@ class CostService:
                     try:
                         if summary.source == "codex" and CODEX_HISTORY in summary.source_path:
                             # Migrated threads keep no per-request usage.
-                            requests = []
+                            requests = None
                         elif summary.source == "codex":
                             requests = codex_requests(Path(summary.source_path))
                         elif summary.source == "claude" and Path(summary.source_path).is_file():
@@ -245,7 +263,11 @@ class CostService:
                         else:
                             detail = self.registry.get_session(summary.id)
                             requests = transcript_requests(detail) if detail else []
-                        priced = estimate(requests, expected_usage=summary.usage)
+                        priced = (
+                            estimate_totals(summary)
+                            if requests is None
+                            else estimate(requests, expected_usage=summary.usage)
+                        )
                     except Exception:  # noqa: BLE001 - isolate and retry unreadable sources
                         logger.exception("Could not calculate a session cost")
                         failed = True
@@ -258,15 +280,11 @@ class CostService:
                             priced.complete = False
                         with self._lock:
                             self._cache[summary.id] = signature, priced
-                if priced.estimated_usd is not None:
-                    estimated += priced.estimated_usd
-                    stats["estimated_sessions"] += 1
-                if not priced.complete:
-                    stats["unpriced_sessions"] += 1
-                unknown.update(priced.unpriced_models)
+                tally(priced)
             stats["processed_sessions"] += 1
             stats["estimated_usd"] = round(estimated, 4) if stats["estimated_sessions"] else None
             stats["unpriced_models"] = sorted(unknown)
+            stats["included_models"] = sorted(free)
             with self._lock:
                 # Keep the previous completed totals visible while updating progress.
                 self._stats = {

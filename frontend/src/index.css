@@ -47,12 +47,12 @@
     --sidebar-border: 240 6% 88%;
     --sidebar-ring: 240 6% 10%;
 
-    /* Source + tool hues (light) */
+    /* Source + tool hues (light): each lab's own brand colour */
     --c-opencode: 142 60% 30%;
-    --c-gemini: 217 78% 45%;
-    --c-kilocode: 38 85% 38%;
-    --c-codex: 172 60% 30%;
-    --c-claude: 20 85% 42%;
+    --c-gemini: 217 89% 50%;
+    --c-kilocode: 45 90% 38%;
+    --c-codex: 165 82% 30%;
+    --c-claude: 15 58% 50%;
 
     --c-user: 217 78% 45%;
     --c-assistant: 265 60% 48%;
@@ -104,12 +104,12 @@
     --sidebar-border: 240 6% 16%;
     --sidebar-ring: 240 5% 70%;
 
-    /* Source + tool hues (dark) — brighter, still not neon */
+    /* Source + tool hues (dark): brand colours, lifted to read on black */
     --c-opencode: 142 62% 58%;
-    --c-gemini: 217 85% 68%;
-    --c-kilocode: 38 90% 62%;
-    --c-codex: 172 60% 55%;
-    --c-claude: 20 90% 62%;
+    --c-gemini: 217 89% 66%;
+    --c-kilocode: 52 92% 62%;
+    --c-codex: 165 70% 50%;
+    --c-claude: 15 63% 62%;
 
     --c-user: 217 85% 68%;
     --c-assistant: 265 78% 74%;
@@ -204,6 +204,18 @@
    * are zoomed too, so vh/vw sizes are divided by 1.3.
    */
   html {
+    zoom: 1.3;
+  }
+
+  /*
+   * Menus and tooltips are placed by Floating UI in real screen pixels, which
+   * the page zoom would scale again (a menu opened 30% too far right and
+   * down). Their wrapper cancels the zoom; the content inside restores it.
+   */
+  [data-radix-popper-content-wrapper] {
+    zoom: calc(1 / 1.3);
+  }
+  [data-radix-popper-content-wrapper] > * {
     zoom: 1.3;
   }
 

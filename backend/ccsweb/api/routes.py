@@ -25,7 +25,7 @@ from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import PlainTextResponse, Response, StreamingResponse
 from pydantic import BaseModel, TypeAdapter
 
-from ccsweb.archive import Archive, ArchiveResult
+from ccsweb.archive import ArchiveWorker
 from ccsweb.config import device_name, get_settings
 from ccsweb.export.markdown import session_to_markdown
 from ccsweb.index import Indexer
@@ -40,20 +40,27 @@ router = APIRouter(prefix="/api")
 
 _registry = Registry.from_settings()
 _costs = CostService(_registry, cache_path=get_settings().archive_root.parent / "cost-cache.json")
-_archive = Archive(get_settings().archive_root)
+_archive = _registry.archive
 _indexer = Indexer(_registry.index, _registry)
 _indexer.on_change = lambda _ids: _costs.refresh()
 _costs.on_done = _registry.index.touch
+_backups = ArchiveWorker(_archive, _registry, _indexer.initial_done)
+# New copies can bring back chats a tool deleted, and the toolbar shows backup state.
+_backups.on_done = lambda result: (
+    _registry.index.touch() if result.added or result.updated else None
+)
 
 
 def start_background() -> None:
-    """Index and price in the background; requests only read the results."""
+    """Index, price and back up in the background; requests only read the results."""
     _indexer.start()
     _costs.refresh()
+    _backups.start()
 
 
 def stop_background() -> None:
     _indexer.stop()
+    _backups.stop()
 
 
 # Responses are built once per index version and query, then served as bytes;
@@ -372,37 +379,29 @@ class ArchiveStatsOut(BaseModel):
     by_source: dict[str, int]
     root: str
     size_bytes: int
-
-
-class ArchiveResultOut(BaseModel):
-    added: int
-    updated: int
-    unchanged: int
-    failed: int
-    errors: list[str]
+    #: The latest run's counts and times, background or manual.
+    last_run: dict | None = None
+    #: Chats the source tools no longer have; history shows them from here.
+    only_in_archive: int = 0
 
 
 @router.get("/archive", response_model=ArchiveStatsOut)
 def archive_stats() -> ArchiveStatsOut:
-    return ArchiveStatsOut(**_archive.stats())
-
-
-@router.get("/archive/sessions", response_model=list[SessionSummary])
-def archive_sessions() -> list[SessionSummary]:
-    return _archive.list_sessions()
-
-
-@router.post("/archive/run", response_model=ArchiveResultOut)
-def archive_run(source: list[str] | None = Query(default=None)) -> ArchiveResultOut:
-    """Snapshot every visible session into the local archive.
-
-    Content-hashed, so re-running is cheap and unchanged sessions are skipped.
-    """
-    result: ArchiveResult = _archive.archive_all(_registry, sources=source)
-    return ArchiveResultOut(
-        added=result.added,
-        updated=result.updated,
-        unchanged=result.unchanged,
-        failed=result.failed,
-        errors=(result.errors or [])[:20],
+    rescued = sum(
+        s.from_archive
+        for s in _registry.list_sessions(
+            include_subagents=True, include_approval_reviews=True, include_forks=True
+        )
     )
+    return ArchiveStatsOut(**_archive.stats(), only_in_archive=rescued)
+
+
+@router.post("/archive/run", response_model=ArchiveStatsOut)
+def archive_run() -> ArchiveStatsOut:
+    """Back up changed chats now, in the background. Unchanged chats are skipped.
+
+    Backups also run on their own every few minutes; this only starts one early.
+    The response is the current state; ``last_run`` updates when it finishes.
+    """
+    threading.Thread(target=_backups.run, name="ccs-archive-now", daemon=True).start()
+    return archive_stats()

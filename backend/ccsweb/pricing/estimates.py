@@ -9,7 +9,7 @@ from datetime import UTC, datetime
 from functools import lru_cache
 from pathlib import Path
 
-from ccsweb.models import SessionDetail, Usage
+from ccsweb.models import SessionDetail, SessionSummary, Usage
 from ccsweb.models.session import CostEstimate
 from ccsweb.sources.codex import _usage
 from ccsweb.util.jsonio import iter_jsonl
@@ -48,11 +48,20 @@ def resolve_model(model: str | None) -> str | None:
     return None
 
 
-def price_request(model: str | None, provider: str | None, usage: Usage) -> float | None:
+def included(model: str | None) -> bool:
+    """A model the subscription includes and the API does not sell."""
+    return bool(model) and model in rates().get("included", {})
+
+
+def price_request(
+    model: str | None, provider: str | None, usage: Usage, tiered: bool = True
+) -> float | None:
+    """API price of one request. ``tiered=False`` prices summed totals at base rates."""
     book = rates()
     key = resolve_model(model)
     rate = book["models"].get(key) if key else None
-    if not rate or (provider and provider != rate["provider"]):
+    # Gateways name the lab differently ("openai_token_sharing" is still OpenAI).
+    if not rate or (provider and not provider.startswith(rate["provider"])):
         return None
     amounts = (
         (usage.input_tokens, rate["input"]),
@@ -63,7 +72,7 @@ def price_request(model: str | None, provider: str | None, usage: Usage) -> floa
     if any(count > 0 and value is None for count, value in amounts):
         return None
     threshold = rate["long_context_threshold"]
-    long = bool(threshold and usage.context_tokens > threshold)
+    long = bool(tiered and threshold and usage.context_tokens > threshold)
     inputs = sum(count * (value or 0) for count, value in amounts)
     output = usage.generated_tokens * rate["output"]
     if long:
@@ -80,13 +89,16 @@ def estimate(
     )
     total = 0.0
     unknown = set()
+    free = set()
     observed = Usage()
     for model, provider, usage in requests:
         if usage.total_tokens == 0:
             continue
         observed = observed + usage
         cost = price_request(model, provider, usage)
-        if cost is None:
+        if cost is None and included(model):
+            free.add(model)
+        elif cost is None:
             result.unpriced_requests += 1
             unknown.add(model or "Unknown model")
         else:
@@ -94,6 +106,7 @@ def estimate(
             total += cost
     result.estimated_usd = round(total, 6) if result.priced_requests else None
     result.unpriced_models = sorted(unknown)
+    result.included_models = sorted(free)
     fields = (
         "input_tokens",
         "output_tokens",
@@ -107,9 +120,57 @@ def estimate(
         if expected_usage
         else 0
     )
-    result.complete = bool(
-        result.priced_requests and not result.unpriced_requests and not result.missing_usage_tokens
+    result.no_usage = observed.total_tokens == 0 and (
+        expected_usage is None or expected_usage.total_tokens == 0
     )
+    result.complete = result.no_usage or bool(
+        (result.priced_requests or free)
+        and not result.unpriced_requests
+        and not result.missing_usage_tokens
+    )
+    return result
+
+
+_DEFAULT_PROVIDER = {"claude": "anthropic", "codex": "openai", "gemini": "google"}
+#: Placeholder ids tools write for turns no model produced.
+_NOT_A_MODEL = {"<synthetic>"}
+
+
+def estimate_totals(summary: SessionSummary) -> CostEstimate:
+    """Price a chat from its token totals when no per-request usage exists.
+
+    Only possible when one priced model did all the work. Totals cannot say
+    which request crossed a long-context tier, so base rates are used and the
+    result is marked approximate.
+    """
+    result = CostEstimate(
+        rates_verified_at=rates()["verified_at"],
+        calculated_at=datetime.now(UTC).isoformat(),
+        approximate=True,
+    )
+    usage = summary.usage
+    if usage.total_tokens == 0:
+        result.no_usage = result.complete = True
+        result.approximate = False
+        return result
+    models = [m for m in summary.models if m not in _NOT_A_MODEL]
+    result.included_models = sorted(m for m in models if included(m))
+    paid = [m for m in models if not included(m)]
+    if not paid and result.included_models:
+        result.complete = True
+        return result
+    if len(paid) != 1:
+        result.unpriced_requests = 1
+        result.unpriced_models = sorted(paid) or ["Unknown model"]
+        return result
+    cost = price_request(paid[0], _DEFAULT_PROVIDER.get(summary.source), usage, tiered=False)
+    if cost is None:
+        result.unpriced_requests = 1
+        result.unpriced_models = paid
+        return result
+    result.priced_requests = 1
+    result.estimated_usd = round(cost, 6)
+    result.complete = True
     return result
 
 

@@ -49,6 +49,7 @@ def read_state(root: Path) -> tuple[dict[str, dict[str, Any]], dict[str, str]]:
                         "model_provider",
                         "archived",
                         "agent_nickname",
+                        "originator",
                     )
                     if c in columns
                 ]
@@ -97,6 +98,7 @@ def read_meta(path: Path) -> dict[str, Any]:
                     "forked_from_id",
                     "model",
                     "model_provider",
+                    "originator",
                 )
                 if k in payload
             }

@@ -27,6 +27,7 @@ from ccsweb.models import (
     Usage,
 )
 from ccsweb.sources.base import SourceAdapter
+from ccsweb.sources.clients import cadence_job, describe, is_automated
 from ccsweb.sources.codex_history import SEPARATOR as HISTORY_SEPARATOR
 from ccsweb.sources.codex_history import (
     build_messages,
@@ -214,6 +215,16 @@ class CodexAdapter(SourceAdapter):
         )
         summary.is_approval_review = is_approval_review(meta, row)
         summary.is_subagent = child and not summary.is_approval_review
+        summary.client = str(row.get("originator") or meta.get("originator") or "")
+        summary.is_automated = is_automated(
+            "codex", summary.client, row.get("source") or meta.get("source")
+        )
+        if job := cadence_job(cwd):
+            # File Cadence's runs under Cadence, not under its scratch folders.
+            summary.project = ProjectRef(id=job[0], name=_project(job[0], "").name, path=job[0])
+            summary.is_automated = True
+        if summary.is_automated:
+            summary.automation = describe("codex", summary.client, cwd)
         summary.parent_session_id = parents.get(native_id) or parent
         summary.is_archived = bool(row.get("archived")) or archived_path
         if summary.is_archived:
@@ -363,6 +374,9 @@ class CodexAdapter(SourceAdapter):
                 "fork_of",
                 "run_status",
                 "status_updated_at",
+                "client",
+                "is_automated",
+                "automation",
             ):
                 setattr(detail, field, getattr(summary, field))
             detail.subagents = [

@@ -60,6 +60,7 @@ from ccsweb.models import (
     Usage,
 )
 from ccsweb.sources.base import SourceAdapter
+from ccsweb.sources.clients import describe, is_automated
 from ccsweb.sources.trim import trim_tool_output
 from ccsweb.util.jsonio import iter_jsonl, read_json
 from ccsweb.util.time import parse_iso
@@ -231,6 +232,11 @@ class ClaudeAdapter(SourceAdapter):
             run_status=_run_status(scan),
             status_updated_at=scan.last_at,
             source_path=str(path),
+            client=scan.client,
+            is_automated=is_automated(self.source_id, scan.client),
+            automation=describe(self.source_id, scan.client, scan.cwd)
+            if is_automated(self.source_id, scan.client)
+            else "",
         )
 
     def get_session(self, session_id: str) -> SessionDetail | None:
@@ -293,6 +299,9 @@ class ClaudeAdapter(SourceAdapter):
             parent_session_id=own.parent_session_id if own else None,
             run_status=own.run_status if own else "unknown",
             status_updated_at=own.status_updated_at if own else None,
+            client=scan.client if scan else "",
+            is_automated=own.is_automated if own else False,
+            automation=own.automation if own else "",
         )
 
 
@@ -315,6 +324,7 @@ class _Scan:
         "last_kind",
         "last_stop",
         "modified_at",
+        "client",
     )
 
     def __init__(self) -> None:
@@ -333,6 +343,8 @@ class _Scan:
         self.last_kind = ""
         self.last_stop = ""
         self.modified_at = None
+        #: ``entrypoint``: the app that started the session.
+        self.client = ""
 
 
 def _scan(path: Path, records: list[dict[str, Any]] | None = None) -> _Scan | None:
@@ -365,6 +377,8 @@ def _scan(path: Path, records: list[dict[str, Any]] | None = None) -> _Scan | No
             scan.root_uuid = str(record["uuid"])
         if not scan.cwd and record.get("cwd"):
             scan.cwd = str(record["cwd"])
+        if not scan.client and record.get("entrypoint"):
+            scan.client = str(record["entrypoint"])
 
         stamp = parse_iso(record.get("timestamp"))
         if stamp:

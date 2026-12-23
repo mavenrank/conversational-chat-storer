@@ -16,10 +16,11 @@ import logging
 import threading
 from dataclasses import dataclass, field
 
+from ccsweb.archive import Archive
 from ccsweb.config import Settings, get_settings
 from ccsweb.index import SessionIndex
 from ccsweb.models import SessionDetail, SessionSummary
-from ccsweb.peers import Peer, load_peers, split_peer_id
+from ccsweb.peers import Peer, PeerUnavailable, load_peers, split_peer_id
 from ccsweb.sources.base import SourceAdapter
 from ccsweb.sources.claude import ClaudeAdapter
 from ccsweb.sources.codex import CodexAdapter
@@ -51,6 +52,8 @@ class Registry:
     #: Listings come from the index, which the indexer keeps current in the
     #: background; a source is read on the request path only if never seen.
     index: SessionIndex = field(default_factory=lambda: SessionIndex(None))
+    #: CCS's own copies. Chats a tool has since deleted are served from here.
+    archive: Archive | None = None
     _locks: dict[str, threading.Lock] = field(default_factory=dict, init=False, repr=False)
     _guard: threading.Lock = field(default_factory=threading.Lock, init=False, repr=False)
 
@@ -71,6 +74,7 @@ class Registry:
             adapters={a.source_id: a for a in adapters},
             peers=load_peers(settings.archive_root.parent / "peers.json"),
             index=SessionIndex(settings.archive_root.parent / "index.sqlite"),
+            archive=Archive(settings.archive_root),
         )
 
     # ------------------------------------------------------------------ #
@@ -140,6 +144,13 @@ class Registry:
         for source_id in self.adapters:
             self.refresh_source(source_id, only_if_unknown=True)
         pool = self.index.sessions()
+        if self.archive is not None:
+            live = {s.id for s in pool}
+            pool = pool + [
+                s.model_copy(update={"from_archive": True, "run_status": "idle"})
+                for s in self.archive.summaries().values()
+                if s.id not in live
+            ]
         merged = [
             s
             for s in pool
@@ -152,7 +163,22 @@ class Registry:
         merged.sort(key=_sort_key, reverse=True)
         return merged
 
-    def get_session(self, global_id: str) -> SessionDetail | None:
+    def get_session(self, global_id: str, use_archive: bool = True) -> SessionDetail | None:
+        """The live transcript, or CCS's archived copy once the tool no longer has it."""
+        try:
+            session = self._live_session(global_id)
+        except PeerUnavailable:
+            if not use_archive or self.archive is None:
+                raise
+            session = None
+        if session is None and use_archive and self.archive is not None:
+            session = self.archive.load(global_id)
+            if session is not None:
+                session.from_archive = True
+                session.run_status = "idle"
+        return session
+
+    def _live_session(self, global_id: str) -> SessionDetail | None:
         remote = split_peer_id(global_id)
         if remote is not None:
             peer = next((p for p in self.peers if p.name == remote[0]), None)

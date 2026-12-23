@@ -85,6 +85,42 @@
   Vite to 127.0.0.1 makes `localhost` pay about 220 ms per connection falling
   back from IPv6.
 
+### December 23: an archive, not a mirror
+
+- **Backups run by themselves.** `ArchiveWorker` (in `archive.py`) copies every
+  changed chat, from every machine, into `~/.ccsweb/archive` after the first
+  index pass and then every 10 minutes. Each manifest entry keeps the listing
+  signature it was saved at, so only changed chats are read again, and the
+  manifest is written once per run instead of once per chat. Other machines are
+  read one chat at a time with a pause of `poll_seconds / 60` (5 s for the
+  fragile Friday MBP); offline machines are skipped until they return. The
+  toolbar button only starts a run early.
+- **Deleted chats stay in history.** Claude Code deletes transcripts after 30
+  days by default (`cleanupPeriodDays`). When a tool no longer has a chat, the
+  registry lists the archived row (`from_archive`) and serves the archived
+  transcript; rows show "Backup".
+- **Who started a chat.** Claude records `entrypoint` (`t3-code`,
+  `claude-desktop`, `cli`, `sdk-cli` for `claude -p`, `sdk-ts`/`sdk-py` for the
+  Agent SDK); Codex records `originator` (T3 Code, Codex Desktop, `codex-tui`,
+  `codex_exec`, or an app's own name). Summaries carry `client`,
+  `is_automated` and `automation` (`sources/clients.py`). Cadence drives Codex
+  through the app server from `cadence/.cadence/<job>-runtime`; its runs are
+  filed under the cadence project as "Cadence comparison", "Cadence learning"
+  and so on. Automated runs are hidden by default behind a sidebar toggle.
+- **Pricing coverage.** Added GPT-6.1 Terra, GPT-6.2 Sol and Gemini 3 Pro
+  Preview rates. `codex-auto-review` is listed under `included` (plan-only, not
+  sold on the API) instead of counting as unpriced. Chats with no recorded usage
+  are `no_usage`, not unpriced. Codex threads kept only as totals, and other
+  machines' chats sent without an estimate, are priced from totals at one
+  model's base rate and marked `approximate`. OpenAI gateway names such as
+  `openai_token_sharing` match OpenAI rates. Unpriced chats went from 763 to
+  about 25. The toolbar shows the API value again (recorded plus estimated).
+- **UI.** Lab logos are back in brand colours. The source filter shows a few
+  pinned sources (the busiest by default; pin or unpin in its menu) instead of
+  one chip per tool, and machines are a menu instead of pills. Radix menus and
+  tooltips cancel the page zoom on their wrapper, because Floating UI's screen
+  coordinates were scaled by 1.3 and opened them 30% off.
+
 ## October 2, 2026
 
 

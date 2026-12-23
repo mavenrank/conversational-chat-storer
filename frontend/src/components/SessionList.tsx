@@ -7,23 +7,29 @@ import {
   type ReactNode,
 } from "react";
 import {
+  ArchiveRestore,
   ArrowDownWideNarrow,
+  Bot,
+  ChevronDown,
   GitBranch,
   Laptop,
+  Pin,
+  PinOff,
   Search,
   ShieldCheck,
+  SlidersHorizontal,
   X,
 } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 import { queries } from "@/lib/queries";
-import type { SessionSummary } from "@/lib/types";
+import type { DeviceStatus, SessionSummary } from "@/lib/types";
 import {
   dateGroup,
   formatDateTime,
   formatShortRelative,
   formatTokens,
 } from "@/lib/format";
-import { SOURCE_STYLE } from "@/lib/sources";
+import { clientLabel, SOURCE_STYLE } from "@/lib/sources";
 import { cn } from "@/lib/utils";
 import { SourceIcon } from "./SourceIcon";
 import { RunStatus } from "./RunStatus";
@@ -36,7 +42,17 @@ import {
   SidebarMenuButton,
   SidebarMenuItem,
 } from "./ui/sidebar";
-import { ToggleGroup, ToggleGroupItem } from "./ui/toggle-group";
+import {
+  DropdownMenu,
+  DropdownMenuCheckboxItem,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "./ui/dropdown-menu";
 
 export function SessionList({
   sessions,
@@ -81,24 +97,32 @@ export function SessionList({
     (session: SessionSummary) => handlers.current.onPin(session),
     [],
   );
-  const { data: availableSources } = useQuery(queries.sources());
   const { data: devices } = useQuery(queries.devices());
   // "" is every machine; the local machine's chats carry device = null.
   const [device, setDevice] = useState("");
+  const [showAutomated, setShowAutomated] = useStoredFlag(
+    "ccsweb.showAutomated",
+  );
   const localName = devices?.find((d) => d.local)?.name ?? "This device";
+  const automatedCount = useMemo(
+    () => sessions.filter((s) => s.is_automated).length,
+    [sessions],
+  );
   const visible = useMemo(() => {
     const needle = filter.trim().toLowerCase();
     return sessions.filter((s) => {
+      if (!showAutomated && s.is_automated) return false;
       if (device && (s.device ?? localName) !== device) return false;
       return (
         !needle ||
         s.title.toLowerCase().includes(needle) ||
         s.cwd.toLowerCase().includes(needle) ||
         (s.device ?? "").toLowerCase().includes(needle) ||
+        s.automation.toLowerCase().includes(needle) ||
         s.models.some((m) => m.toLowerCase().includes(needle))
       );
     });
-  }, [sessions, filter, device, localName]);
+  }, [sessions, filter, device, localName, showAutomated]);
   // Date headings only make sense while rows are in latest-activity order.
   const showGroups = !canSortByLatest && !filter.trim();
   const runningCount = visible.filter(
@@ -110,25 +134,43 @@ export function SessionList({
       <SidebarHeader className="gap-2.5">
         <div className="flex items-center justify-between">
           <h2 className="text-[13px] font-semibold">History</h2>
-          <div className="flex items-center gap-2">
-            {sources.length > 0 && (
-              <button
-                type="button"
-                onClick={() => onSourcesChange([])}
-                className="rounded px-1.5 py-0.5 text-[11px] text-muted-foreground hover:bg-accent hover:text-foreground"
-                title="Show all sources"
-              >
-                All sources
-              </button>
-            )}
-            <span className="text-xs tabular-nums text-muted-foreground">
-              {loading
-                ? "Loading…"
-                : `${visible.length} ${visible.length === 1 ? "chat" : "chats"}`}
-            </span>
-          </div>
+          <span className="text-xs tabular-nums text-muted-foreground">
+            {loading
+              ? "Loading…"
+              : `${visible.length.toLocaleString()} ${visible.length === 1 ? "chat" : "chats"}`}
+          </span>
         </div>
-        <div className="flex min-h-6 items-center justify-between gap-2 text-[11px] text-muted-foreground">
+        <div className="flex items-center gap-1">
+          <SourceFilter value={sources} onChange={onSourcesChange} />
+          {devices && devices.length > 1 && (
+            <DeviceFilter
+              devices={devices}
+              value={device}
+              onChange={setDevice}
+            />
+          )}
+        </div>
+        <div className="flex h-9 items-center gap-2 rounded-md border border-input bg-background px-2.5 focus-within:border-ring">
+          <Search size={14} className="shrink-0 text-muted-foreground" />
+          <input
+            value={filter}
+            onChange={(event) => onFilterChange(event.target.value)}
+            placeholder="Search chats"
+            aria-label="Search chats"
+            className="min-w-0 flex-1 bg-transparent text-[13px] placeholder:text-muted-foreground focus:outline-none"
+          />
+          {filter && (
+            <button
+              type="button"
+              onClick={() => onFilterChange("")}
+              aria-label="Clear search"
+              className="rounded p-0.5 text-muted-foreground hover:text-foreground"
+            >
+              <X size={13} />
+            </button>
+          )}
+        </div>
+        <div className="flex min-h-5 items-center justify-between gap-2 text-[11px] text-muted-foreground">
           {runningCount > 0 ? (
             <span
               className="inline-flex items-center gap-1.5 font-medium text-add"
@@ -152,123 +194,15 @@ export function SessionList({
                 : "Already in latest-activity order"
             }
             className={cn(
-              "inline-flex items-center gap-1 rounded-full px-2 py-0.5 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+              "inline-flex items-center gap-1 rounded px-1 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
               canSortByLatest
-                ? "bg-primary/10 font-medium text-foreground hover:bg-primary/20"
-                : "opacity-40",
+                ? "font-medium text-foreground hover:bg-accent"
+                : "opacity-50",
             )}
           >
             <ArrowDownWideNarrow size={12} />
             {canSortByLatest ? "New activity · Sort" : "Latest first"}
           </button>
-        </div>
-        <ToggleGroup
-          type="multiple"
-          value={sources}
-          onValueChange={onSourcesChange}
-          size="sm"
-          aria-label="Filter chat sources"
-          className="grid grid-cols-5 gap-1"
-        >
-          {availableSources?.map((source) => {
-            const selected = sources.includes(source.id);
-            return (
-              <ToggleGroupItem
-                key={source.id}
-                value={source.id}
-                disabled={!source.available}
-                aria-label={source.display_name}
-                title={
-                  source.available
-                    ? `${source.display_name}: ${source.session_count} chats`
-                    : (source.error ?? "No local history found")
-                }
-                className={cn(
-                  "h-8 min-w-0 justify-center gap-1 rounded-md border px-1 text-muted-foreground",
-                  selected
-                    ? "border-foreground/40 bg-accent text-foreground"
-                    : "border-border/70 hover:text-foreground",
-                  sources.length > 0 && !selected && "opacity-60",
-                )}
-              >
-                <SourceIcon source={source.id} className="h-4 w-4" />
-                <span className="text-[10px] tabular-nums">
-                  {source.session_count}
-                </span>
-              </ToggleGroupItem>
-            );
-          })}
-        </ToggleGroup>
-        {devices && devices.length > 1 && (
-          <div
-            className="flex flex-wrap gap-1"
-            role="group"
-            aria-label="Filter by device"
-          >
-            {[
-              { name: "", label: "All devices" },
-              ...devices.map((d) => ({
-                name: d.name,
-                label: d.name,
-                status: d,
-              })),
-            ].map((option) => {
-              const status = "status" in option ? option.status : null;
-              return (
-                <button
-                  key={option.name || "all"}
-                  type="button"
-                  onClick={() => setDevice(option.name)}
-                  aria-pressed={device === option.name}
-                  title={
-                    status
-                      ? status.local
-                        ? `This machine · ${status.session_count} chats`
-                        : status.online
-                          ? `${status.session_count} chats`
-                          : (status.error ?? "Offline")
-                      : "Chats from every machine"
-                  }
-                  className={cn(
-                    "inline-flex h-6 items-center gap-1 rounded-full border px-2 text-[11px] transition-colors",
-                    device === option.name
-                      ? "border-foreground/40 bg-accent text-foreground"
-                      : "border-border/70 text-muted-foreground hover:text-foreground",
-                  )}
-                >
-                  {status && (
-                    <span
-                      className={cn(
-                        "h-1.5 w-1.5 rounded-full",
-                        status.online ? "bg-add" : "bg-muted-foreground/50",
-                      )}
-                    />
-                  )}
-                  {option.label}
-                </button>
-              );
-            })}
-          </div>
-        )}
-        <div className="flex h-9 items-center gap-2 rounded-md border border-input bg-background px-2.5 focus-within:border-ring">
-          <Search size={14} className="shrink-0 text-muted-foreground" />
-          <input
-            value={filter}
-            onChange={(event) => onFilterChange(event.target.value)}
-            placeholder="Search chats"
-            aria-label="Search chats"
-            className="min-w-0 flex-1 bg-transparent text-[13px] placeholder:text-muted-foreground focus:outline-none"
-          />
-          {filter && (
-            <button
-              type="button"
-              onClick={() => onFilterChange("")}
-              aria-label="Clear search"
-              className="rounded p-0.5 text-muted-foreground hover:text-foreground"
-            >
-              <X size={13} />
-            </button>
-          )}
         </div>
       </SidebarHeader>
 
@@ -302,7 +236,7 @@ export function SessionList({
           })}
         </SidebarMenu>
       </SidebarContent>
-      <SidebarFooter className="px-3 py-2.5">
+      <SidebarFooter className="gap-1.5 px-3 py-2.5">
         <label className="flex cursor-pointer items-center gap-2 text-xs text-muted-foreground">
           <input
             type="checkbox"
@@ -312,8 +246,250 @@ export function SessionList({
           />
           Include agent runs
         </label>
+        <label
+          className="flex cursor-pointer items-center gap-2 text-xs text-muted-foreground"
+          title="Chats started by scripts and apps (Cadence, claude -p, codex exec) rather than typed by you"
+        >
+          <input
+            type="checkbox"
+            checked={showAutomated}
+            onChange={(event) => setShowAutomated(event.target.checked)}
+            className="accent-[hsl(var(--primary))]"
+          />
+          Include automated runs
+          {automatedCount > 0 && (
+            <span className="tabular-nums text-muted-foreground/70">
+              {automatedCount.toLocaleString()}
+            </span>
+          )}
+        </label>
       </SidebarFooter>
     </div>
+  );
+}
+
+/** A boolean kept in localStorage. */
+function useStoredFlag(key: string) {
+  const [value, setValue] = useState(() => localStorage.getItem(key) === "true");
+  const set = useCallback(
+    (next: boolean) => {
+      localStorage.setItem(key, String(next));
+      setValue(next);
+    },
+    [key],
+  );
+  return [value, set] as const;
+}
+
+const PINNED_KEY = "ccsweb.pinnedSources";
+const MAX_DEFAULT_PINS = 4;
+
+/**
+ * A few pinned sources one click away; every other source lives in the menu.
+ * Pins are yours to change, so a tool you stop using can leave the bar instead
+ * of the bar growing one button per lab.
+ */
+function SourceFilter({
+  value,
+  onChange,
+}: {
+  value: string[];
+  onChange: (value: string[]) => void;
+}) {
+  const { data: available } = useQuery(queries.sources());
+  const [stored, setStored] = useState<string[] | null>(() => {
+    try {
+      const raw = localStorage.getItem(PINNED_KEY);
+      return raw ? (JSON.parse(raw) as string[]) : null;
+    } catch {
+      return null;
+    }
+  });
+  const sources = useMemo(
+    () =>
+      (available ?? [])
+        .slice()
+        .sort((a, b) => b.session_count - a.session_count),
+    [available],
+  );
+  // Until you choose, pin the busiest tools.
+  const pinned =
+    stored ??
+    sources
+      .filter((s) => s.available && s.session_count > 0)
+      .slice(0, MAX_DEFAULT_PINS)
+      .map((s) => s.id);
+  const togglePin = (id: string) => {
+    const next = pinned.includes(id)
+      ? pinned.filter((p) => p !== id)
+      : [...pinned, id];
+    localStorage.setItem(PINNED_KEY, JSON.stringify(next));
+    setStored(next);
+  };
+  const toggle = (id: string) =>
+    onChange(value.includes(id) ? value.filter((v) => v !== id) : [...value, id]);
+  const shown = sources.filter(
+    (s) => pinned.includes(s.id) || value.includes(s.id),
+  );
+  const hiddenSelected = value.filter(
+    (id) => !shown.some((s) => s.id === id),
+  ).length;
+
+  return (
+    <div
+      className="flex min-w-0 flex-1 items-center gap-0.5"
+      role="group"
+      aria-label="Filter by source"
+    >
+      {shown.map((source) => {
+        const selected = value.includes(source.id);
+        return (
+          <button
+            key={source.id}
+            type="button"
+            onClick={() => toggle(source.id)}
+            aria-pressed={selected}
+            title={`${source.display_name}: ${source.session_count} chats on this machine`}
+            className={cn(
+              "inline-flex h-7 min-w-0 items-center gap-1 rounded-md px-1.5 text-[11px] tabular-nums text-muted-foreground transition-colors hover:bg-accent hover:text-foreground",
+              selected && "bg-accent text-foreground",
+              value.length > 0 && !selected && "opacity-50",
+            )}
+          >
+            <SourceIcon source={source.id} className="h-3.5 w-3.5" />
+            {source.session_count}
+          </button>
+        );
+      })}
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <button
+            type="button"
+            aria-label="All sources"
+            title="All sources and pins"
+            className={cn(
+              "inline-flex h-7 items-center gap-0.5 rounded-md px-1.5 text-[11px] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground data-[state=open]:bg-accent",
+              hiddenSelected > 0 && "text-foreground",
+            )}
+          >
+            <SlidersHorizontal size={13} />
+            {hiddenSelected > 0 && <span>+{hiddenSelected}</span>}
+          </button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="start" className="w-60">
+          <DropdownMenuLabel>Show sources</DropdownMenuLabel>
+          {sources.map((source) => (
+            <div key={source.id} className="flex items-center">
+              <DropdownMenuCheckboxItem
+                checked={value.includes(source.id)}
+                onCheckedChange={() => toggle(source.id)}
+                disabled={!source.available}
+                className="flex-1"
+              >
+                <SourceIcon source={source.id} className="h-3.5 w-3.5" />
+                <span className="flex-1">{source.display_name}</span>
+                <span className="text-[11px] tabular-nums text-muted-foreground">
+                  {source.session_count}
+                </span>
+              </DropdownMenuCheckboxItem>
+              <button
+                type="button"
+                onClick={() => togglePin(source.id)}
+                aria-label={
+                  pinned.includes(source.id)
+                    ? `Unpin ${source.display_name}`
+                    : `Pin ${source.display_name}`
+                }
+                title={
+                  pinned.includes(source.id)
+                    ? "Pinned to the bar. Click to unpin."
+                    : "Pin to the bar"
+                }
+                className={cn(
+                  "ml-0.5 rounded-md p-1.5 hover:bg-accent",
+                  pinned.includes(source.id)
+                    ? "text-foreground"
+                    : "text-muted-foreground/50",
+                )}
+              >
+                {pinned.includes(source.id) ? (
+                  <Pin size={12} />
+                ) : (
+                  <PinOff size={12} />
+                )}
+              </button>
+            </div>
+          ))}
+          {value.length > 0 && (
+            <>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem onSelect={() => onChange([])}>
+                Show every source
+              </DropdownMenuItem>
+            </>
+          )}
+        </DropdownMenuContent>
+      </DropdownMenu>
+    </div>
+  );
+}
+
+function DeviceFilter({
+  devices,
+  value,
+  onChange,
+}: {
+  devices: DeviceStatus[];
+  value: string;
+  onChange: (value: string) => void;
+}) {
+  const offline = devices.filter((d) => !d.online).length;
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <button
+          type="button"
+          title={
+            offline
+              ? `${offline} ${offline === 1 ? "machine is" : "machines are"} offline`
+              : "Every machine is online"
+          }
+          className={cn(
+            "inline-flex h-7 max-w-[45%] shrink-0 items-center gap-1 rounded-md px-1.5 text-[11px] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground data-[state=open]:bg-accent",
+            value && "text-foreground",
+          )}
+        >
+          <Laptop size={13} className="shrink-0" />
+          <span className="truncate">{value || "All machines"}</span>
+          <ChevronDown size={12} className="shrink-0" />
+        </button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className="w-56">
+        <DropdownMenuRadioGroup value={value} onValueChange={onChange}>
+          <DropdownMenuRadioItem value="">
+            <span className="flex-1">All machines</span>
+          </DropdownMenuRadioItem>
+          <DropdownMenuSeparator />
+          {devices.map((d) => (
+            <DropdownMenuRadioItem
+              key={d.name}
+              value={d.name}
+              title={d.online ? undefined : (d.error ?? "Offline")}
+            >
+              <span className="flex-1 truncate">
+                {d.name}
+                {d.local && (
+                  <span className="text-muted-foreground"> · this PC</span>
+                )}
+              </span>
+              <span className="text-[11px] tabular-nums text-muted-foreground">
+                {d.online ? d.session_count : "offline"}
+              </span>
+            </DropdownMenuRadioItem>
+          ))}
+        </DropdownMenuRadioGroup>
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }
 
@@ -351,7 +527,18 @@ const SessionRow = memo(function SessionRow({
             isActive={active}
             onClick={() => onOpen(session)}
             onDoubleClick={() => onPin(session)}
-            title={`${session.title}\n${style.label}${session.models.length ? ` · ${session.models.join(", ")}` : ""}\n${formatTokens(session.usage.output_tokens)} tokens generated\n${session.cwd}\n${formatDateTime(stamp)}`}
+            title={[
+              session.title,
+              `${style.label}${session.client ? ` via ${clientLabel(session.client)}` : ""}${session.models.length ? ` · ${session.models.join(", ")}` : ""}`,
+              `${formatTokens(session.usage.output_tokens)} tokens generated`,
+              session.cwd,
+              formatDateTime(stamp),
+              session.from_archive
+                ? "The tool no longer has this chat; showing CCS's backup copy."
+                : "",
+            ]
+              .filter(Boolean)
+              .join("\n")}
             className={cn(
               "px-2.5 py-2",
               active
@@ -360,13 +547,7 @@ const SessionRow = memo(function SessionRow({
             )}
           >
             <div className="flex min-w-0 items-center gap-2">
-              <SourceIcon
-                source={session.source}
-                className={cn(
-                  "h-3.5 w-3.5 shrink-0",
-                  active ? "text-foreground" : "text-muted-foreground",
-                )}
-              />
+              <SourceIcon source={session.source} className="h-3.5 w-3.5" />
               <span className="min-w-0 flex-1 truncate text-[13px] font-medium leading-5 text-foreground">
                 {session.title || "Untitled chat"}
               </span>
@@ -390,18 +571,40 @@ const SessionRow = memo(function SessionRow({
                   title={`Recorded on ${session.device}`}
                 >
                   <Laptop size={11} />
-                  {session.device} ·
+                  {session.device}
+                  <span aria-hidden="true">·</span>
+                </span>
+              )}
+              {session.is_automated && (
+                <span
+                  className="inline-flex shrink-0 items-center gap-0.5"
+                  title={`Started by ${session.automation || clientLabel(session.client)}, not typed in a chat app`}
+                >
+                  <Bot size={11} />
+                  {session.automation || clientLabel(session.client)}
+                  <span aria-hidden="true">·</span>
+                </span>
+              )}
+              {session.from_archive && (
+                <span
+                  className="inline-flex shrink-0 items-center gap-0.5"
+                  title="The tool no longer has this chat; CCS kept a copy"
+                >
+                  <ArchiveRestore size={11} />
+                  Backup
+                  <span aria-hidden="true">·</span>
                 </span>
               )}
               {session.is_approval_review && (
                 <span className="inline-flex shrink-0 items-center gap-0.5">
                   <ShieldCheck size={11} />
                   Review
+                  <span aria-hidden="true">·</span>
                 </span>
               )}
               {session.is_archived && (
-                <span className="shrink-0 rounded bg-muted px-1 text-[10px]">
-                  Archived
+                <span className="shrink-0">
+                  Archived <span aria-hidden="true">·</span>
                 </span>
               )}
               <span className="min-w-0 truncate" title={session.cwd}>

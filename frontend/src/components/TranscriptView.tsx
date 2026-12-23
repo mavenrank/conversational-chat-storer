@@ -1,6 +1,8 @@
 import { useState, type ReactNode } from "react";
 import {
+  ArchiveRestore,
   ArrowUp,
+  Bot,
   ChevronRight,
   FileQuestion,
   RotateCw,
@@ -13,7 +15,7 @@ import { useQuery } from "@tanstack/react-query";
 import { queries } from "@/lib/queries";
 import { api, isNotFound } from "@/lib/api";
 import type { SessionSummary } from "@/lib/types";
-import { SOURCE_STYLE } from "@/lib/sources";
+import { clientLabel, SOURCE_STYLE } from "@/lib/sources";
 import { formatCost, formatDateTime, formatTokens } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
@@ -138,10 +140,36 @@ export function TranscriptView({
           )}
         </div>
         <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs text-muted-foreground">
-          <span className="inline-flex items-center gap-1.5 rounded-md border border-border px-2 py-0.5 font-medium text-foreground">
+          <span
+            className="inline-flex items-center gap-1.5 font-medium text-foreground"
+            title={data.client ? `Started in ${clientLabel(data.client)}` : undefined}
+          >
             <SourceIcon source={data.source} className="h-3.5 w-3.5" />
             {source.label}
+            {data.client && !data.is_automated && (
+              <span className="font-normal text-muted-foreground">
+                via {clientLabel(data.client)}
+              </span>
+            )}
           </span>
+          {data.is_automated && (
+            <span
+              className="inline-flex items-center gap-1"
+              title="Started by a script or app, not typed in a chat app"
+            >
+              <Bot size={12} />
+              {data.automation || clientLabel(data.client)}
+            </span>
+          )}
+          {data.from_archive && (
+            <span
+              className="inline-flex items-center gap-1"
+              title="The tool no longer has this chat. This is CCS's backup copy."
+            >
+              <ArchiveRestore size={12} />
+              Backup copy
+            </span>
+          )}
           {data.device && (
             <span
               className="inline-flex items-center gap-1"
@@ -187,7 +215,11 @@ export function TranscriptView({
               <TooltipTrigger asChild>
                 <span className="cursor-default tabular-nums">
                   ≈ {formatCost(estimate.estimated_usd)}
-                  {!estimate.complete && " · partial"}
+                  {!estimate.complete
+                    ? " · partial"
+                    : estimate.approximate
+                      ? " · rough"
+                      : ""}
                 </span>
               </TooltipTrigger>
               <TooltipContent className="max-w-xs">
@@ -198,16 +230,34 @@ export function TranscriptView({
                 {estimate.missing_usage_tokens > 0 &&
                   " Some token usage is missing or could not be priced."}
                 {estimate.is_stale && " New activity is waiting to be priced."}
+                {estimate.approximate &&
+                  " Only token totals were recorded, so this uses one model's base rate without long-context surcharges."}
+                {estimate.included_models.length > 0 &&
+                  ` ${estimate.included_models.join(", ")} is included in plans and has no API price.`}
                 {estimate.calculated_at &&
                   ` Calculated ${formatDateTime(estimate.calculated_at)}.`}
               </TooltipContent>
             </Tooltip>
+          ) : estimate?.no_usage ? (
+            <span
+              className="text-[11px]"
+              title="The tool recorded no token usage for this chat"
+            >
+              No usage recorded
+            </span>
+          ) : estimate?.complete && estimate.included_models.length > 0 ? (
+            <span
+              className="text-[11px]"
+              title={`${estimate.included_models.join(", ")} is included in plans and not sold on the API`}
+            >
+              Included in plan
+            </span>
           ) : (
             <span
               className="text-[11px]"
               title={
                 estimate
-                  ? "No verified rate or usable request usage was found"
+                  ? `No rate yet for ${estimate.unpriced_models.join(", ") || "this model"}`
                   : "Cost estimates are calculated in the background"
               }
             >

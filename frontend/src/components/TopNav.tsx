@@ -1,4 +1,3 @@
-import { useState } from "react";
 import {
   DatabaseBackup,
   MessagesSquare,
@@ -13,7 +12,7 @@ import { queries } from "@/lib/queries";
 import { useLiveStatus } from "@/lib/live";
 import { RunSpinner } from "./RunSpinner";
 import { api } from "@/lib/api";
-import { formatBytes, formatTokens } from "@/lib/format";
+import { formatBytes, formatShortRelative, formatTokens } from "@/lib/format";
 import { Button } from "./ui/button";
 import { SidebarTrigger } from "./ui/sidebar";
 import { SpendDialog } from "./SpendDialog";
@@ -31,6 +30,12 @@ type NavProps = {
 export function TopNav(props: NavProps) {
   const { data: stats } = useQuery(queries.stats());
   const { data: costs } = useQuery(queries.costs());
+  // Not money spent: what the same tokens would cost on each lab's API.
+  const apiValue =
+    costs && costs.updated_at != null
+      ? costs.recorded_usd + (costs.estimated_usd ?? 0)
+      : null;
+  const partial = !!costs && (costs.running || costs.unpriced_sessions > 0);
   return (
     <header className="flex h-12 min-w-0 shrink-0 items-center gap-2 border-b border-border bg-background px-2 sm:gap-3 sm:px-3">
       <SidebarTrigger />
@@ -58,11 +63,11 @@ export function TopNav(props: NavProps) {
                     value={formatTokens(stats.output_tokens)}
                   />
                 </span>
-                {stats.total_cost_usd > 0 && (
-                  <span className="hidden min-[1430px]:inline">
+                {apiValue != null && (
+                  <span className="hidden min-[1000px]:inline">
                     <Stat
-                      label="Recorded"
-                      value={`$${stats.total_cost_usd.toFixed(2)}`}
+                      label="API value"
+                      value={`$${Math.round(apiValue).toLocaleString()}${partial ? "+" : ""}`}
                     />
                   </span>
                 )}
@@ -75,16 +80,26 @@ export function TopNav(props: NavProps) {
               <Line label="Thinking tokens" value={stats.thinking_tokens} />
               <Line label="Input tokens" value={stats.input_tokens} />
               <Line label="Cached tokens" value={stats.cached_tokens} />
-              <p className="mt-2">
-                Recorded cost: ${stats.total_cost_usd.toFixed(2)}
-              </p>
-              {costs?.estimated_usd != null && (
-                <p>
-                  API estimates for other chats: $
-                  {costs.estimated_usd.toFixed(2)}
-                  {(costs.running || costs.unpriced_sessions > 0) &&
-                    " · partial"}
-                </p>
+              {costs && (
+                <div className="mt-2 space-y-0.5">
+                  <p className="font-semibold">
+                    What this usage is worth at API rates
+                  </p>
+                  <MoneyLine
+                    label="Costs the tools recorded"
+                    value={costs.recorded_usd}
+                  />
+                  <MoneyLine
+                    label="Estimated from token usage"
+                    value={costs.estimated_usd ?? 0}
+                  />
+                  <p className="text-muted-foreground">
+                    {costs.approximate_sessions > 0 &&
+                      `${costs.approximate_sessions} chats estimated from totals only. `}
+                    {costs.unpriced_sessions > 0 &&
+                      `${costs.unpriced_sessions} chats still unpriced (see Settings).`}
+                  </p>
+                </div>
               )}
               <p className="mt-2 text-muted-foreground">
                 Token and cost totals include agent runs. Input and cache totals
@@ -262,7 +277,7 @@ function SettingsDialog({
                 <p className="text-xs leading-relaxed text-muted-foreground">
                   {costs.running
                     ? `Calculating: ${costs.processed_sessions} of ${costs.session_count} chats and agent runs.`
-                    : `${costs.estimated_sessions} chats estimated · ${costs.unpriced_sessions} incomplete or unpriced.`}{" "}
+                    : `${costs.estimated_sessions} chats estimated (${costs.approximate_sessions} from totals only) · ${costs.no_usage_sessions} recorded no usage · ${costs.unpriced_sessions} incomplete or unpriced.`}{" "}
                   Estimates use current standard text API rates, including
                   per-request context tiers. They are not subscription charges
                   or historical invoices; tool fees and other billing modifiers
@@ -277,6 +292,12 @@ function SettingsDialog({
                       {costs.unpriced_models.join(", ")}
                     </p>
                   </details>
+                )}
+                {costs.included_models.length > 0 && (
+                  <p className="text-xs text-muted-foreground">
+                    Included in plans, not sold on the API:{" "}
+                    {costs.included_models.join(", ")}.
+                  </p>
                 )}
                 {costs.failed_sessions > 0 && (
                   <p className="text-xs text-destructive">
@@ -355,19 +376,11 @@ function SettingsDialog({
 function ArchiveButton() {
   const client = useQueryClient();
   const { data } = useQuery(queries.archive());
-  const [result, setResult] = useState<string | null>(null);
   const run = useMutation({
     mutationFn: api.archive.run,
-    onSuccess: (r) => {
-      setResult(
-        `+${r.added} new · ${r.updated} updated · ${r.unchanged} unchanged` +
-          (r.failed ? ` · ${r.failed} failed` : ""),
-      );
-      client.invalidateQueries({ queryKey: ["archive"] });
-      setTimeout(() => setResult(null), 5000);
-    },
-    onError: (error) => setResult(String(error)),
+    onSuccess: (stats) => client.setQueryData(queries.archive().queryKey, stats),
   });
+  const last = data?.last_run;
   return (
     <Tooltip>
       <TooltipTrigger asChild>
@@ -375,7 +388,7 @@ function ArchiveButton() {
           size="icon"
           onClick={() => run.mutate()}
           disabled={run.isPending}
-          aria-label={run.isPending ? "Backing up chats" : "Back up chats"}
+          aria-label="Back up changed chats now"
         >
           <DatabaseBackup
             size={16}
@@ -384,27 +397,47 @@ function ArchiveButton() {
         </Button>
       </TooltipTrigger>
       <TooltipContent side="bottom" className="max-w-xs">
-        {result ? (
-          <p className="font-semibold">{result}</p>
-        ) : (
-          <div className="space-y-1">
-            <p className="font-semibold">Back up all chats</p>
-            <p className="text-muted-foreground">
-              Save a local copy so history survives an app pruning or replacing
-              its store.
+        <div className="space-y-1">
+          <p className="font-semibold">Backups run on their own</p>
+          <p className="text-muted-foreground">
+            Every chat, from every machine, is copied here when it changes, so
+            history survives a tool deleting it (Claude Code removes chats
+            after 30 days by default). Click to check for changes now.
+          </p>
+          {data && (
+            <p className="pt-1 text-muted-foreground">
+              {data.session_count.toLocaleString()} chats backed up ·{" "}
+              {formatBytes(data.size_bytes)}
+              {data.only_in_archive > 0 && (
+                <>
+                  <br />
+                  {data.only_in_archive.toLocaleString()} exist only in the
+                  backup now
+                </>
+              )}
+              {last && (
+                <>
+                  <br />
+                  Last run {ago(last.finished_at)}: +
+                  {last.added} new, {last.updated} changed
+                  {last.skipped ? `, ${last.skipped} waiting for offline machines` : ""}
+                  {last.failed ? `, ${last.failed} failed` : ""}
+                </>
+              )}
+              <br />
+              {data.root}
             </p>
-            {data && (
-              <p className="pt-1 text-muted-foreground">
-                {data.session_count} archived · {formatBytes(data.size_bytes)}
-                <br />
-                {data.root}
-              </p>
-            )}
-          </div>
-        )}
+          )}
+        </div>
       </TooltipContent>
     </Tooltip>
   );
+}
+
+function ago(iso: string) {
+  const short = formatShortRelative(iso);
+  if (short === "now") return "just now";
+  return /[0-9][mhd]$/.test(short) ? `${short} ago` : `on ${short}`;
 }
 
 function Stat({ label, value }: { label: string; value: string }) {
@@ -415,6 +448,17 @@ function Stat({ label, value }: { label: string; value: string }) {
     </span>
   );
 }
+function MoneyLine({ label, value }: { label: string; value: number }) {
+  return (
+    <div className="flex justify-between gap-4">
+      <span>{label}</span>
+      <span className="tabular-nums">
+        ${value.toLocaleString(undefined, { maximumFractionDigits: 2 })}
+      </span>
+    </div>
+  );
+}
+
 function Line({ label, value }: { label: string; value: number }) {
   return (
     <div className="flex justify-between gap-4">

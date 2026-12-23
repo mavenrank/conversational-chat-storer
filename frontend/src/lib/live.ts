@@ -11,7 +11,15 @@ import { useEffect, useSyncExternalStore } from "react";
 import { useQueryClient, type QueryClient } from "@tanstack/react-query";
 
 /** Queries that summarise the whole index; any change can affect them. */
-const LISTINGS = ["sessions", "stats", "sources", "devices", "costs", "spend"];
+const LISTINGS = [
+  "sessions",
+  "stats",
+  "sources",
+  "devices",
+  "costs",
+  "spend",
+  "archive",
+];
 
 export type IndexEvent = {
   version: number;

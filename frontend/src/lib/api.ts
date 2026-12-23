@@ -1,7 +1,6 @@
 /** Typed API client. One function per endpoint, no client-side caching here — that is TanStack Query's job. */
 
 import type {
-  ArchiveResult,
   ArchiveStats,
   Block,
   SearchHit,
@@ -103,12 +102,11 @@ export const api = {
 
   archive: {
     stats: () => get<ArchiveStats>("/api/archive"),
-    sessions: () => get<SessionSummary[]>("/api/archive/sessions"),
     run: async () => {
       const response = await fetch("/api/archive/run", { method: "POST" });
       if (!response.ok)
         throw new Error(`${response.status} ${response.statusText}`);
-      return (await response.json()) as ArchiveResult;
+      return (await response.json()) as ArchiveStats;
     },
   },
 };
