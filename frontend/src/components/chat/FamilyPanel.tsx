@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import { ChevronRight, Columns2, GitBranch, GitFork, ShieldCheck } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
 import { queries } from "@/lib/queries";
 import { useOpenChat } from "@/lib/navigation";
 import type { FamilyNode, SourceId } from "@/lib/types";
@@ -88,6 +89,13 @@ export function FamilyPanel({
         {others} {others === 1 ? "agent" : "agents"} in this family
         {running > 0 && <span className="text-foreground">· {running} running</span>}
       </button>
+      <Link
+        to="/agents/$chatId"
+        params={{ chatId: data.root }}
+        className="ml-2 text-xs text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
+      >
+        Timeline
+      </Link>
       {open && (
         <ul className="mt-1 max-h-[22rem] overflow-y-auto rounded-md border border-border/70 bg-card/40 py-1">
           {ordered.map((node) => (

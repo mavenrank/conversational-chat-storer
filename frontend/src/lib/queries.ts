@@ -85,6 +85,12 @@ export const queries = {
     }),
   overview: () =>
     queryOptions({ queryKey: ["insights", "overview"], queryFn: api.overview }),
+  agentRuns: (days: number) =>
+    queryOptions({
+      queryKey: ["insights", "agents", days],
+      queryFn: () => api.agentRuns(days),
+      placeholderData: keepPreviousData,
+    }),
   projects: () =>
     queryOptions({ queryKey: ["insights", "projects"], queryFn: api.projects }),
   project: (id: string) =>

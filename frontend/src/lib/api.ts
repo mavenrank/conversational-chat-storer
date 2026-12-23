@@ -23,6 +23,7 @@ import type {
   Overview,
   ProjectList,
   ProjectDetail,
+  AgentRuns,
 } from "./types";
 
 /** The browser's offset from UTC in minutes, so days end at local midnight. */
@@ -152,6 +153,7 @@ export const api = {
     if (params.device) query.set("device", params.device);
     return get<Timeseries>(`/api/stats/timeseries?${query}`);
   },
+  agentRuns: (days: number) => get<AgentRuns>(`/api/agents?days=${days}`),
   overview: () => get<Overview>(`/api/stats/overview?tz=${tzMinutes()}`),
   projects: () => get<ProjectList>(`/api/projects?tz=${tzMinutes()}`),
   project: (id: string) =>

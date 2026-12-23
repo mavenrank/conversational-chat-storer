@@ -57,7 +57,10 @@ def _key(thread_id: str, snapshot: T3Snapshot, rows: dict[str, SessionSummary]) 
     return (listed or chats or [f"t3:{thread_id}"])[0]
 
 
-def family(chat_id: str, rows: Iterable[SessionSummary], snapshot: T3Snapshot) -> Family | None:
+def _graph(
+    rows: Iterable[SessionSummary], snapshot: T3Snapshot
+) -> tuple[dict[str, SessionSummary], dict[str, tuple[str, LinkKind]], dict[str, str]]:
+    """Every chat's parent link, from chat records and T3 Code's lineage."""
     by_id = {row.id: row for row in rows}
     parents: dict[str, tuple[str, LinkKind]] = {}
     t3_of: dict[str, str] = {}
@@ -87,14 +90,23 @@ def family(chat_id: str, rows: Iterable[SessionSummary], snapshot: T3Snapshot) -
             else "subagent"
         )
         parents[key] = (_key(thread.parent, snapshot, by_id), kind)
+    return by_id, parents, t3_of
 
+
+def _root_of(key: str, parents: dict[str, tuple[str, LinkKind]]) -> str:
+    seen = {key}
+    while key in parents and parents[key][0] not in seen:
+        key = parents[key][0]
+        seen.add(key)
+    return key
+
+
+def family(chat_id: str, rows: Iterable[SessionSummary], snapshot: T3Snapshot) -> Family | None:
+    by_id, parents, t3_of = _graph(rows, snapshot)
     if chat_id not in by_id and chat_id not in t3_of:
         return None
 
-    root, seen = chat_id, {chat_id}
-    while root in parents and parents[root][0] not in seen:
-        root = parents[root][0]
-        seen.add(root)
+    root = _root_of(chat_id, parents)
 
     children: dict[str, list[str]] = {}
     for child, (parent, _kind) in parents.items():
@@ -162,3 +174,59 @@ def _node(
         node.title = node.title or thread.title
         node.started_at = node.started_at or thread.created_at
     return node
+
+
+class AgentRun(BaseModel):
+    """A root chat that started other agents, with its whole family summed up."""
+
+    root: FamilyNode
+    agents: int = 0
+    by_kind: dict[str, int] = Field(default_factory=dict)
+    running: int = 0
+    #: Tools and models across the family, with counts.
+    sources: dict[str, int] = Field(default_factory=dict)
+    models: dict[str, int] = Field(default_factory=dict)
+    started_at: str | None = None
+    ended_at: str | None = None
+    automation: str = ""
+
+
+def runs(
+    rows: Iterable[SessionSummary], snapshot: T3Snapshot, since: str | None = None
+) -> list[AgentRun]:
+    """Every family with at least one child, newest activity first.
+
+    ``since`` (ISO time) keeps families whose last activity is at or after it.
+    """
+    by_id, parents, t3_of = _graph(rows, snapshot)
+    members: dict[str, list[str]] = {}
+    for key in parents:
+        members.setdefault(_root_of(key, parents), []).append(key)
+    out: list[AgentRun] = []
+    for root, keys in members.items():
+        nodes = [_node(k, parents.get(k), by_id, snapshot, t3_of.get(k)) for k in keys]
+        head = _node(root, None, by_id, snapshot, t3_of.get(root))
+        times = [t for n in [head, *nodes] for t in (n.started_at, n.ended_at) if t]
+        ended = max(times, default=None)
+        if since and (ended is None or ended < since):
+            continue
+        run = AgentRun(
+            root=head,
+            agents=len(nodes),
+            # A reused T3 thread can predate its parent; the root's start is the run's.
+            started_at=head.started_at or min(times, default=None),
+            ended_at=ended,
+            automation=by_id[root].automation if root in by_id else "",
+        )
+        for node in [head, *nodes]:
+            if node is not head:
+                run.by_kind[node.kind] = run.by_kind.get(node.kind, 0) + 1
+            if node.status in ("running", "working", "in_progress", "pending"):
+                run.running += 1
+            if node.source:
+                run.sources[node.source] = run.sources.get(node.source, 0) + 1
+            if node.model:
+                run.models[node.model] = run.models.get(node.model, 0) + 1
+        out.append(run)
+    out.sort(key=lambda r: r.ended_at or "", reverse=True)
+    return out

@@ -127,3 +127,36 @@ def test_activity_comes_from_t3_state_and_run_status():
         "@mbp/claude:x": None,
     }
     assert rows[0].activity is None  # index rows are not changed
+
+
+def test_runs_sum_up_each_family():
+    from datetime import UTC, datetime
+
+    from ccsweb.links import runs
+
+    day = datetime(2026, 12, 23, 10, tzinfo=UTC)
+    rows = [
+        row("claude:root", created_at=day, updated_at=day, models=["claude-opus-5-5"]),
+        row(
+            "claude:agent-1",
+            is_subagent=True,
+            parent_session_id="claude:root",
+            created_at=day,
+            updated_at=datetime(2026, 12, 23, 11, tzinfo=UTC),
+            models=["claude-haiku-5-5"],
+        ),
+        row("claude:alone", created_at=day, updated_at=day),
+        row("claude:old", created_at=datetime(2026, 1, 1, tzinfo=UTC)),
+        row(
+            "claude:old-agent",
+            is_subagent=True,
+            parent_session_id="claude:old",
+            updated_at=datetime(2026, 1, 1, tzinfo=UTC),
+        ),
+    ]
+    found = runs(rows, T3Snapshot(threads={}, children={}), since="2026-12-01T00:00:00+00:00")
+    assert [r.root.id for r in found] == ["claude:root"]
+    run = found[0]
+    assert run.agents == 1 and run.by_kind == {"subagent": 1}
+    assert run.models == {"claude-opus-5-5": 1, "claude-haiku-5-5": 1}
+    assert run.ended_at.startswith("2026-12-23T11")

@@ -22,6 +22,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
 const PAGES = [
   { to: "/", label: "Overview" },
   { to: "/projects", label: "Projects" },
+  { to: "/agents", label: "Agents" },
   { to: "/machines", label: "Machines" },
   { to: "/stats", label: "Statistics" },
 ] as const;

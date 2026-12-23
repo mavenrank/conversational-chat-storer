@@ -15,6 +15,7 @@ import { ChatPage } from "./pages/ChatPage";
 import { StatsPage, validateStatsSearch } from "./pages/StatsPage";
 import { ProjectPage, ProjectsPage } from "./pages/ProjectsPage";
 import { MachinePage, MachinesPage } from "./pages/MachinesPage";
+import { AgentRunPage, AgentsPage } from "./pages/AgentsPage";
 import type { ChatSearch } from "./lib/navigation";
 
 const rootRoute = createRootRoute({ component: Shell });
@@ -69,8 +70,20 @@ const machineRoute = createRoute({
   component: MachinePage,
 });
 
+const agentsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/agents",
+  component: AgentsPage,
+});
+
+const agentRunRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/agents/$chatId",
+  component: AgentRunPage,
+});
+
 export const router = createRouter({
-  routeTree: rootRoute.addChildren([homeRoute, chatRoute, statsRoute, projectsRoute, projectRoute, machinesRoute, machineRoute]),
+  routeTree: rootRoute.addChildren([homeRoute, chatRoute, statsRoute, projectsRoute, projectRoute, machinesRoute, machineRoute, agentsRoute, agentRunRoute]),
   defaultPreload: "intent",
 });
 

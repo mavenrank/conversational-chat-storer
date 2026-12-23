@@ -39,7 +39,7 @@ from ccsweb.config import device_name, get_settings
 from ccsweb.export.markdown import session_to_markdown
 from ccsweb.index import Indexer
 from ccsweb.lazy import elide_session, locate_block
-from ccsweb.links import Family, family
+from ccsweb.links import AgentRun, Family, family, runs
 from ccsweb.models import Block, Message, SessionDetail, SessionSummary, Usage
 from ccsweb.peers import PeerUnavailable
 from ccsweb.pricing import catalog as prices
@@ -638,6 +638,59 @@ async def tail_chat(request: Request, session_id: str) -> Response:
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )
+
+
+_RUNS = TypeAdapter(list[AgentRun])
+
+
+@router.get("/agents")
+def list_agent_runs(request: Request, days: int = Query(default=30, ge=1, le=3650)) -> Response:
+    """Families of agents (a root chat and everything it started), newest first.
+
+    Automated chats (Cadence, ``claude -p``) are summed per automation so the
+    agents page can show each as a lane.
+    """
+
+    def build() -> bytes:
+        from datetime import timedelta
+
+        since = datetime.now(UTC) - timedelta(days=days)
+        rows = _registry.list_sessions(
+            include_subagents=True, include_approval_reviews=True, include_forks=True
+        )
+        found = runs(rows, _t3.snapshot(), since=since.isoformat())
+        automations: dict[str, dict] = {}
+        for row in rows:
+            if not row.is_automated or row.is_subagent:
+                continue
+            when = row.updated_at or row.created_at
+            if when is not None and when.tzinfo is None:
+                when = when.replace(tzinfo=UTC)  # older rows store naive UTC
+            if when is None or when < since:
+                continue
+            name = row.automation or "Automated"
+            entry = automations.setdefault(
+                name, {"name": name, "chats": 0, "last_at": None, "sources": {}, "recent": []}
+            )
+            entry["chats"] += 1
+            stamp = when.isoformat()
+            if entry["last_at"] is None or stamp > entry["last_at"]:
+                entry["last_at"] = stamp
+            entry["sources"][row.source] = entry["sources"].get(row.source, 0) + 1
+            entry["recent"].append(
+                {"id": row.id, "title": row.title, "at": stamp, "source": row.source}
+            )
+        for entry in automations.values():
+            entry["recent"] = sorted(entry["recent"], key=lambda r: r["at"], reverse=True)[:8]
+        return b'{"days":%d,"runs":%s,"automations":%s}' % (
+            days,
+            _RUNS.dump_json(found),
+            json.dumps(
+                sorted(automations.values(), key=lambda a: a["last_at"] or "", reverse=True)
+            ).encode(),
+        )
+
+    return _versioned(request, ("agents", days, datetime.now(UTC).date()), build)
 
 
 @router.get("/sessions/{session_id:path}/family", response_model=Family)

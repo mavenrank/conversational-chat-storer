@@ -505,3 +505,31 @@ export interface ProjectDetail {
   project: ProjectRow;
   chats: SessionSummary[];
 }
+
+// --- Agents page (ccsweb/links.py runs) -------------------------------------
+
+export interface AgentRun {
+  root: FamilyNode;
+  agents: number;
+  by_kind: Partial<Record<FamilyNode["kind"], number>>;
+  running: number;
+  sources: Record<string, number>;
+  models: Record<string, number>;
+  started_at: string | null;
+  ended_at: string | null;
+  automation: string;
+}
+
+export interface AutomationLane {
+  name: string;
+  chats: number;
+  last_at: string | null;
+  sources: Record<string, number>;
+  recent: { id: string; title: string; at: string; source: SourceId }[];
+}
+
+export interface AgentRuns {
+  days: number;
+  runs: AgentRun[];
+  automations: AutomationLane[];
+}
