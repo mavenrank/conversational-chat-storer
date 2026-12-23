@@ -286,7 +286,7 @@ function SettingsDialog({
                 {costs.unpriced_models.length > 0 && (
                   <details className="text-xs text-muted-foreground">
                     <summary className="cursor-pointer">
-                      Models without verified rates
+                      Models no price list covers
                     </summary>
                     <p className="mt-2 break-words leading-relaxed">
                       {costs.unpriced_models.join(", ")}
@@ -306,7 +306,8 @@ function SettingsDialog({
                   </p>
                 )}
                 <p className="text-xs text-muted-foreground">
-                  Rates checked {costs.rates_verified_at}.{" "}
+                  Prices from public lists, updated daily (
+                  {costs.rates_verified_at}):{" "}
                   <span className="inline-flex flex-wrap gap-x-2">
                     {costs.sources.map((source) => (
                       <a

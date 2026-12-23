@@ -121,6 +121,36 @@
   tooltips cancel the page zoom on their wrapper, because Floating UI's screen
   coordinates were scaled by 1.3 and opened them 30% off.
 
+### Prices from public lists (Modelly folded in)
+
+CCS no longer keeps a hand-typed rate table (`verified_rates.json`); it went
+stale whenever a model shipped and got GPT-5.6 Sol wrong ($4/$20 instead of
+$5/$30). `pricing/catalog.py` now reads two lists maintained upstream:
+
+- [models.dev](https://models.dev/api.json): per-provider prices, including
+  gateways (OpenCode Zen and Go, GitHub Copilot, OpenRouter, NVIDIA), with cache
+  rates and long-context tiers.
+- [LiteLLM](https://github.com/BerriAI/litellm)'s
+  `model_prices_and_context_window.json`: per-token prices, including
+  Anthropic's 1-hour cache writes and `*_above_<N>k_tokens` tiers.
+
+`PriceSync` downloads both at most once a day into `~/.ccsweb/prices/<list>/`
+as zstd copies named by date, writing a new copy only when the content changed,
+and reprices everything when one does. The dated copies are a price history: a
+retired model that drops off the lists is priced from the last copy that had
+it. A request is priced from, in order: `overrides.json` (hand corrections, empty
+for now), the gateway's own entry, the lab's entry (LiteLLM, then models.dev),
+then free tiers (`-free`, `:free`). `overrides.json` also lists plan-only models
+(`codex-auto-review`) and spelling aliases. Together the two lists cover 43 of
+the 44 paid models in this history; only `mai-code-1-flash-picker` is missing.
+
+This replaces **Modelly** (`Repos/modelly`, `Repos/modelly-web`), the separate
+price aggregator built for the same job. A review on December 23 found it did
+not build, its data dated from August, its API only ran while its desktop
+window was open, and it covered 32 of the 44 models, so keeping both made no
+sense. Modelly's repositories carry a final commit pointing here. Subscription
+and account tracking, which could have gone in either app, belongs in CCS.
+
 ## October 2, 2026
 
 

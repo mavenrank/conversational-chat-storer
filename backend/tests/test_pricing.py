@@ -24,14 +24,14 @@ def test_openai_cache_and_reasoning_are_disjoint_and_long_context_is_per_request
     assert estimate([("gpt-6.1-sol", "openai", short)] * 2).estimated_usd == pytest.approx(0.4404)
 
 
-def test_unknown_models_and_wrong_providers_remain_unpriced():
+def test_unknown_models_remain_unpriced_and_free_tiers_cost_nothing():
     usage = Usage(input_tokens=1000)
-    assert price_request("made-up-free", "openai", usage) is None
-    assert price_request("gpt-6.1-sol", "opencode-go", usage) is None
-    result = estimate([("made-up-free", "openai", usage), ("gpt-6.1-sol", "openai", usage)])
+    assert price_request("made-up-model", "openai", usage) is None
+    assert price_request("made-up-model-free", "opencode", usage) == 0.0
+    result = estimate([("made-up-model", "openai", usage), ("gpt-6.1-sol", "openai", usage)])
     assert result.estimated_usd == 0.002
     assert not result.complete
-    assert result.unpriced_models == ["made-up-free"]
+    assert result.unpriced_models == ["made-up-model"]
     assert estimate([]).estimated_usd is None
 
 
@@ -237,14 +237,14 @@ def test_a_busy_chat_is_repriced_at_most_once_per_gap():
     assert not finished.acquire(timeout=0.5)
 
 
-def test_recorded_model_spellings_resolve_to_one_rate():
-    from ccsweb.pricing.estimates import resolve_model
-
-    assert resolve_model("claude-opus-5-5") == "claude-opus-5.5"
-    assert resolve_model("anthropic/claude-opus-5-5") == "claude-opus-5.5"
-    assert resolve_model("claude-haiku-4-5-20251001") == "claude-haiku-4-5"
-    assert resolve_model("claude-sonnet-4.6") == "claude-sonnet-4-6"
-    assert resolve_model("<synthetic>") is None
+def test_recorded_model_spellings_find_the_same_price():
+    usage = Usage(input_tokens=1_000_000)
+    assert price_request("claude-opus-5-5", "anthropic", usage) == 4.0
+    assert price_request("anthropic/claude-opus-5-5", "anthropic", usage) == 4.0
+    assert price_request("claude-opus-5.5", "anthropic", usage) == 4.0
+    assert price_request("claude-haiku-4-5-20251001", "anthropic", usage) == 1.0
+    assert price_request("claude-sonnet-4.6", "anthropic", usage) == 3.0
+    assert price_request("<synthetic>", "anthropic", usage) is None
 
 
 def test_claude_costs_read_usage_once_per_request_without_building_a_transcript(tmp_path):
@@ -306,3 +306,28 @@ def test_cost_cache_survives_a_restart(tmp_path):
     restarted._calculate()
     assert len(reads) == 1
     assert restarted.session(summary).complete
+
+
+def test_an_incomplete_estimate_from_another_machine_is_repriced_here():
+    from ccsweb.models.session import CostEstimate
+
+    usage = Usage(input_tokens=1_000_000)
+    summary = SessionSummary(
+        id="codex:remote",
+        source="codex",
+        title="t",
+        message_count=1,
+        usage=usage,
+        models=["gpt-6.2-sol"],
+        device="old-peer",
+        cost_estimate=CostEstimate(unpriced_requests=1, unpriced_models=["gpt-6.2-sol"]),
+    )
+
+    class OneChat:
+        def list_sessions(self, **_):
+            return [summary]
+
+    service = CostService(OneChat())
+    service._refresh()
+    priced = service.session(summary)
+    assert priced.complete and priced.approximate and priced.estimated_usd == 2.0

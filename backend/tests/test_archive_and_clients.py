@@ -95,4 +95,5 @@ def test_openai_gateway_names_still_get_openai_rates():
 
     usage = Usage(input_tokens=100_000)  # under the 272k long-context tier
     assert price_request("gpt-6.2-sol", "openai_token_sharing", usage) == 0.2
-    assert price_request("gpt-6.2-sol", "github-copilot", usage) is None
+    # Gateways use their own published price, falling back to the lab's.
+    assert price_request("gpt-6.2-sol", "github-copilot", usage) == 0.2

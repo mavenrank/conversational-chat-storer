@@ -1,0 +1,14 @@
+{
+  "about": "Only what the public price lists (models.dev, LiteLLM) cannot say. Rates come from those lists; see catalog.py. Add a model under 'models' only to correct a list, using input/output/cache_read/cache_write/cache_write_1h in USD per million tokens and optional long_context_threshold with long_input_multiplier/long_output_multiplier.",
+  "included": {
+    "codex-auto-review": "Codex's approval reviewer. It is not sold on the API; ChatGPT plans include it."
+  },
+  "aliases": {
+    "gpt-5.6": "gpt-5.6-sol",
+    "claude-opus-4.6": "claude-opus-4-6",
+    "claude-sonnet-4.6": "claude-sonnet-4-6",
+    "claude-sonnet-4.5": "claude-sonnet-4-5",
+    "claude-haiku-4.5": "claude-haiku-4-5"
+  },
+  "models": {}
+}

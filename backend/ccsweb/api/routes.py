@@ -32,6 +32,7 @@ from ccsweb.index import Indexer
 from ccsweb.lazy import elide_session, locate_block
 from ccsweb.models import Block, SessionDetail, SessionSummary, Usage
 from ccsweb.peers import PeerUnavailable
+from ccsweb.pricing import catalog as prices
 from ccsweb.pricing.service import CostService
 from ccsweb.registry import Registry, SourceStatus
 from ccsweb.search import SearchHit, search_sessions
@@ -39,11 +40,14 @@ from ccsweb.search import SearchHit, search_sessions
 router = APIRouter(prefix="/api")
 
 _registry = Registry.from_settings()
+# Prices come from public lists kept under ~/.ccsweb/prices and refreshed daily.
+_prices = prices.PriceSync(prices.configure(get_settings().archive_root.parent / "prices"))
 _costs = CostService(_registry, cache_path=get_settings().archive_root.parent / "cost-cache.json")
 _archive = _registry.archive
 _indexer = Indexer(_registry.index, _registry)
 _indexer.on_change = lambda _ids: _costs.refresh()
 _costs.on_done = _registry.index.touch
+_prices.on_change = _costs.reprice_all
 _backups = ArchiveWorker(_archive, _registry, _indexer.initial_done)
 # New copies can bring back chats a tool deleted, and the toolbar shows backup state.
 _backups.on_done = lambda result: (
@@ -56,11 +60,13 @@ def start_background() -> None:
     _indexer.start()
     _costs.refresh()
     _backups.start()
+    _prices.start()
 
 
 def stop_background() -> None:
     _indexer.stop()
     _backups.stop()
+    _prices.stop()
 
 
 # Responses are built once per index version and query, then served as bytes;

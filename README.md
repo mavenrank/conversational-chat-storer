@@ -94,6 +94,16 @@ one 3-task kilocode dataset totalled 4.5M that way against 70k actually
 generated. The UI therefore leads with **output** tokens and keeps the
 input/cached/thinking breakdown in a tooltip.
 
+### Prices
+
+Costs are API-equivalent estimates, not what a subscription charged. Prices
+come from the public [models.dev](https://models.dev) and
+[LiteLLM](https://github.com/BerriAI/litellm) lists, downloaded daily into
+`~/.ccsweb/prices` and kept as dated copies (`backend/ccsweb/pricing/catalog.py`).
+Only corrections, plan-only models and aliases live in
+`backend/ccsweb/pricing/overrides.json`. This took over from the separate
+Modelly app.
+
 ### Archive
 
 `POST /api/archive/run` (the **Backup** button) snapshots every session into

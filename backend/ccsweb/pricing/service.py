@@ -13,12 +13,13 @@ from time import monotonic
 
 from ccsweb.models import SessionSummary
 from ccsweb.models.session import CostEstimate
+from ccsweb.pricing.catalog import LISTS, catalog
 from ccsweb.pricing.estimates import (
     claude_requests,
     codex_requests,
     estimate,
     estimate_totals,
-    rates,
+    prices_from,
     transcript_requests,
 )
 from ccsweb.registry import Registry
@@ -61,7 +62,7 @@ class CostService:
             data = json.loads(self.cache_path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             return
-        if data.get("version") != CACHE_VERSION or data.get("rates") != rates()["verified_at"]:
+        if data.get("version") != CACHE_VERSION or data.get("rates") != prices_from():
             return
         for key, (signature, value) in (data.get("sessions") or {}).items():
             try:
@@ -75,7 +76,7 @@ class CostService:
         with self._lock:
             payload = {
                 "version": CACHE_VERSION,
-                "rates": rates()["verified_at"],
+                "rates": prices_from(),
                 "sessions": {
                     key: [list(sig), est.model_dump(mode="json")]
                     for key, (sig, est) in self._cache.items()
@@ -137,15 +138,20 @@ class CostService:
                 **self._stats,
                 "running": self._running,
                 "error": self._error,
-                "rates_verified_at": rates()["verified_at"],
-                "sources": rates()["sources"],
+                "rates_verified_at": prices_from(),
+                "sources": [
+                    {"name": name, "url": url, "date": catalog().dates.get(name)}
+                    for name, url in LISTS.items()
+                ],
             }
 
     def session(self, summary: SessionSummary) -> CostEstimate | None:
         if summary.device is not None:
             with self._lock:
                 remote = self._remote.get(summary.id)
-            return summary.cost_estimate or (remote.model_copy(deep=True) if remote else None)
+            if remote:
+                return remote.model_copy(deep=True)
+            return summary.cost_estimate
         with self._lock:
             cached = self._cache.get(summary.id)
             if cached and cached[0] == self._signature(summary):
@@ -154,6 +160,13 @@ class CostService:
                 # A live chat keeps growing. Show its last priced snapshot explicitly as partial.
                 return cached[1].model_copy(deep=True, update={"is_stale": True, "complete": False})
         return None
+
+    def reprice_all(self) -> None:
+        """New prices arrived: forget every cached cost and price again now."""
+        with self._lock:
+            self._cache.clear()
+            self._remote.clear()
+        self.refresh(now=True)
 
     @staticmethod
     def _signature(session: SessionSummary) -> tuple:
@@ -234,8 +247,13 @@ class CostService:
         for summary in sessions:
             if summary.device is not None and summary.usage.cost_usd is None:
                 # Another machine prices its own files; an older or busy one may
-                # send only totals, which still give an approximate figure.
-                priced = summary.cost_estimate or estimate_totals(summary)
+                # send only totals, or an estimate from older prices that missed
+                # models. Totals priced here still give an approximate figure.
+                priced = summary.cost_estimate
+                if priced is None or not priced.complete:
+                    local = estimate_totals(summary)
+                    if priced is None or local.complete:
+                        priced = local
                 tally(priced)
                 with self._lock:
                     self._remote[summary.id] = priced
@@ -272,7 +290,7 @@ class CostService:
                         logger.exception("Could not calculate a session cost")
                         failed = True
                         stats["failed_sessions"] += 1
-                        priced = CostEstimate(rates_verified_at=rates()["verified_at"])
+                        priced = CostEstimate(rates_verified_at=prices_from())
                     # A changing file keeps a marked snapshot and is recalculated next time.
                     if not failed:
                         if self._signature(summary) != signature:

@@ -177,7 +177,7 @@ export interface CostStats {
   updated_at: string | null;
   running: boolean;
   rates_verified_at: string;
-  sources: { name: string; url: string }[];
+  sources: { name: string; url: string; date?: string | null }[];
 }
 
 export interface SessionDetail extends SessionSummary {

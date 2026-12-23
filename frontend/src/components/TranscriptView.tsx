@@ -223,8 +223,8 @@ export function TranscriptView({
                 </span>
               </TooltipTrigger>
               <TooltipContent className="max-w-xs">
-                Current standard API estimate · rates checked{" "}
-                {estimate.rates_verified_at}. This is not a subscription charge.
+                Standard API price from the {estimate.rates_verified_at} price lists.{" "}
+                This is not a subscription charge.
                 {estimate.unpriced_requests > 0 &&
                   ` ${estimate.unpriced_requests} requests could not be priced.`}
                 {estimate.missing_usage_tokens > 0 &&

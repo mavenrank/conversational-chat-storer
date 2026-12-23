@@ -1,0 +1,634 @@
+{
+ "anthropic": {
+  "id": "anthropic",
+  "models": {
+   "claude-haiku-4-5": {
+    "cost": {
+     "cache_read": 0.1,
+     "cache_write": 1.25,
+     "input": 1,
+     "output": 5
+    },
+    "id": "claude-haiku-4-5"
+   },
+   "claude-haiku-5-5": {
+    "cost": {
+     "cache_read": 0.01,
+     "cache_write": 0.125,
+     "input": 0.1,
+     "output": 0.5,
+     "tiers": [
+      {
+       "cache_read": 0.05,
+       "cache_write": 0.625,
+       "input": 0.5,
+       "output": 2.5,
+       "tier": {
+        "size": 100000,
+        "type": "context"
+       }
+      }
+     ]
+    },
+    "id": "claude-haiku-5-5"
+   },
+   "claude-opus-5": {
+    "cost": {
+     "cache_read": 0.5,
+     "cache_write": 6.25,
+     "input": 5,
+     "output": 25
+    },
+    "id": "claude-opus-5"
+   },
+   "claude-opus-5-5": {
+    "cost": {
+     "cache_read": 0.2,
+     "cache_write": 5,
+     "input": 4,
+     "output": 20
+    },
+    "id": "claude-opus-5-5"
+   },
+   "claude-opus-5-6": {
+    "cost": {
+     "cache_read": 0.2,
+     "cache_write": 5,
+     "input": 4,
+     "output": 20
+    },
+    "id": "claude-opus-5-6"
+   },
+   "claude-sonnet-4-6": {
+    "cost": {
+     "cache_read": 0.3,
+     "cache_write": 3.75,
+     "input": 3,
+     "output": 15
+    },
+    "id": "claude-sonnet-4-6"
+   }
+  }
+ },
+ "github-copilot": {
+  "id": "github-copilot",
+  "models": {
+   "claude-opus-5.5": {
+    "cost": {
+     "cache_read": 0.2,
+     "cache_write": 5,
+     "input": 4,
+     "output": 20
+    },
+    "id": "claude-opus-5.5"
+   },
+   "claude-opus-5.6": {
+    "cost": {
+     "cache_read": 0.2,
+     "cache_write": 5,
+     "input": 4,
+     "output": 20
+    },
+    "id": "claude-opus-5.6"
+   },
+   "claude-sonnet-4.6": {
+    "cost": {
+     "cache_read": 0.3,
+     "cache_write": 3.75,
+     "input": 3,
+     "output": 15
+    },
+    "id": "claude-sonnet-4.6"
+   },
+   "gpt-5.6-sol": {
+    "cost": {
+     "cache_read": 0.4,
+     "cache_write": 5,
+     "context_over_200k": {
+      "cache_read": 0.8,
+      "cache_write": 10,
+      "input": 8,
+      "output": 30
+     },
+     "input": 4,
+     "output": 20,
+     "tiers": [
+      {
+       "cache_read": 0.8,
+       "cache_write": 10,
+       "input": 8,
+       "output": 30,
+       "tier": {
+        "size": 272000,
+        "type": "context"
+       }
+      }
+     ]
+    },
+    "id": "gpt-5.6-sol"
+   },
+   "gpt-6-luna": {
+    "cost": {
+     "cache_read": 0.01,
+     "cache_write": 0.125,
+     "context_over_200k": {
+      "cache_read": 0.02,
+      "cache_write": 0.25,
+      "input": 0.2,
+      "output": 0.75
+     },
+     "input": 0.1,
+     "output": 0.5,
+     "tiers": [
+      {
+       "cache_read": 0.02,
+       "cache_write": 0.25,
+       "input": 0.2,
+       "output": 0.75,
+       "tier": {
+        "size": 272000,
+        "type": "context"
+       }
+      }
+     ]
+    },
+    "id": "gpt-6-luna"
+   },
+   "gpt-6.1-sol": {
+    "cost": {
+     "cache_read": 0.1,
+     "cache_write": 2.5,
+     "context_over_200k": {
+      "cache_read": 0.2,
+      "cache_write": 5,
+      "input": 4,
+      "output": 15
+     },
+     "input": 2,
+     "output": 10,
+     "tiers": [
+      {
+       "cache_read": 0.2,
+       "cache_write": 5,
+       "input": 4,
+       "output": 15,
+       "tier": {
+        "size": 272000,
+        "type": "context"
+       }
+      }
+     ]
+    },
+    "id": "gpt-6.1-sol"
+   },
+   "gpt-6.1-terra": {
+    "cost": {
+     "cache_read": 0.05,
+     "cache_write": 1.25,
+     "context_over_200k": {
+      "cache_read": 0.1,
+      "cache_write": 2.5,
+      "input": 2,
+      "output": 7.5
+     },
+     "input": 1,
+     "output": 5,
+     "tiers": [
+      {
+       "cache_read": 0.1,
+       "cache_write": 2.5,
+       "input": 2,
+       "output": 7.5,
+       "tier": {
+        "size": 272000,
+        "type": "context"
+       }
+      }
+     ]
+    },
+    "id": "gpt-6.1-terra"
+   },
+   "gpt-6.2-sol": {
+    "cost": {
+     "cache_read": 0.1,
+     "cache_write": 2.5,
+     "context_over_200k": {
+      "cache_read": 0.2,
+      "cache_write": 5,
+      "input": 4,
+      "output": 15
+     },
+     "input": 2,
+     "output": 10,
+     "tiers": [
+      {
+       "cache_read": 0.2,
+       "cache_write": 5,
+       "input": 4,
+       "output": 15,
+       "tier": {
+        "size": 272000,
+        "type": "context"
+       }
+      }
+     ]
+    },
+    "id": "gpt-6.2-sol"
+   }
+  }
+ },
+ "google": {
+  "id": "google",
+  "models": {
+   "gemini-3-flash-preview": {
+    "cost": {
+     "cache_read": 0.05,
+     "input": 0.5,
+     "input_audio": 1,
+     "output": 3
+    },
+    "id": "gemini-3-flash-preview"
+   }
+  }
+ },
+ "openai": {
+  "id": "openai",
+  "models": {
+   "gpt-5.6-sol": {
+    "cost": {
+     "cache_read": 0.5,
+     "cache_write": 6.25,
+     "context_over_200k": {
+      "cache_read": 1,
+      "cache_write": 12.5,
+      "input": 10,
+      "output": 45
+     },
+     "input": 5,
+     "output": 30,
+     "tiers": [
+      {
+       "cache_read": 1,
+       "cache_write": 12.5,
+       "input": 10,
+       "output": 45,
+       "tier": {
+        "size": 272000,
+        "type": "context"
+       }
+      }
+     ]
+    },
+    "id": "gpt-5.6-sol"
+   },
+   "gpt-6-luna": {
+    "cost": {
+     "cache_read": 0.01,
+     "cache_write": 0.125,
+     "context_over_200k": {
+      "cache_read": 0.02,
+      "cache_write": 0.25,
+      "input": 0.2,
+      "output": 0.75
+     },
+     "input": 0.1,
+     "output": 0.5,
+     "tiers": [
+      {
+       "cache_read": 0.02,
+       "cache_write": 0.25,
+       "input": 0.2,
+       "output": 0.75,
+       "tier": {
+        "size": 272000,
+        "type": "context"
+       }
+      }
+     ]
+    },
+    "id": "gpt-6-luna"
+   },
+   "gpt-6.1-sol": {
+    "cost": {
+     "cache_read": 0.1,
+     "cache_write": 2.5,
+     "context_over_200k": {
+      "cache_read": 0.2,
+      "cache_write": 5,
+      "input": 4,
+      "output": 15
+     },
+     "input": 2,
+     "output": 10,
+     "tiers": [
+      {
+       "cache_read": 0.2,
+       "cache_write": 5,
+       "input": 4,
+       "output": 15,
+       "tier": {
+        "size": 272000,
+        "type": "context"
+       }
+      }
+     ]
+    },
+    "id": "gpt-6.1-sol"
+   },
+   "gpt-6.1-terra": {
+    "cost": {
+     "cache_read": 0.05,
+     "cache_write": 1.25,
+     "context_over_200k": {
+      "cache_read": 0.1,
+      "cache_write": 2.5,
+      "input": 2,
+      "output": 7.5
+     },
+     "input": 1,
+     "output": 5,
+     "tiers": [
+      {
+       "cache_read": 0.1,
+       "cache_write": 2.5,
+       "input": 2,
+       "output": 7.5,
+       "tier": {
+        "size": 272000,
+        "type": "context"
+       }
+      }
+     ]
+    },
+    "id": "gpt-6.1-terra"
+   },
+   "gpt-6.2-sol": {
+    "cost": {
+     "cache_read": 0.1,
+     "cache_write": 2.5,
+     "context_over_200k": {
+      "cache_read": 0.2,
+      "cache_write": 5,
+      "input": 4,
+      "output": 15
+     },
+     "input": 2,
+     "output": 10,
+     "tiers": [
+      {
+       "cache_read": 0.2,
+       "cache_write": 5,
+       "input": 4,
+       "output": 15,
+       "tier": {
+        "size": 272000,
+        "type": "context"
+       }
+      }
+     ]
+    },
+    "id": "gpt-6.2-sol"
+   }
+  }
+ },
+ "opencode": {
+  "id": "opencode",
+  "models": {
+   "claude-haiku-4-5": {
+    "cost": {
+     "cache_read": 0.1,
+     "cache_write": 1.25,
+     "input": 1,
+     "output": 5
+    },
+    "id": "claude-haiku-4-5"
+   },
+   "claude-haiku-5-5": {
+    "cost": {
+     "cache_read": 0.01,
+     "cache_write": 0.125,
+     "input": 0.1,
+     "output": 0.5,
+     "tiers": [
+      {
+       "cache_read": 0.05,
+       "cache_write": 0.625,
+       "input": 0.5,
+       "output": 2.5,
+       "tier": {
+        "size": 100000,
+        "type": "context"
+       }
+      }
+     ]
+    },
+    "id": "claude-haiku-5-5"
+   },
+   "claude-opus-5": {
+    "cost": {
+     "cache_read": 0.5,
+     "cache_write": 6.25,
+     "input": 5,
+     "output": 25
+    },
+    "id": "claude-opus-5"
+   },
+   "claude-opus-5-5": {
+    "cost": {
+     "cache_read": 0.2,
+     "cache_write": 5,
+     "input": 4,
+     "output": 20
+    },
+    "id": "claude-opus-5-5"
+   },
+   "claude-opus-5-6": {
+    "cost": {
+     "cache_read": 0.2,
+     "cache_write": 5,
+     "input": 4,
+     "output": 20
+    },
+    "id": "claude-opus-5-6"
+   },
+   "claude-sonnet-4-6": {
+    "cost": {
+     "cache_read": 0.3,
+     "cache_write": 3.75,
+     "input": 3,
+     "output": 15
+    },
+    "id": "claude-sonnet-4-6"
+   },
+   "gemini-3-flash": {
+    "cost": {
+     "cache_read": 0.05,
+     "input": 0.5,
+     "output": 3
+    },
+    "id": "gemini-3-flash"
+   },
+   "gpt-5.6-sol": {
+    "cost": {
+     "cache_read": 0.4,
+     "cache_write": 5,
+     "context_over_200k": {
+      "cache_read": 0.8,
+      "cache_write": 10,
+      "input": 8,
+      "output": 30
+     },
+     "input": 4,
+     "output": 20,
+     "tiers": [
+      {
+       "cache_read": 0.8,
+       "cache_write": 10,
+       "input": 8,
+       "output": 30,
+       "tier": {
+        "size": 272000,
+        "type": "context"
+       }
+      }
+     ]
+    },
+    "id": "gpt-5.6-sol"
+   },
+   "gpt-6-luna": {
+    "cost": {
+     "cache_read": 0.01,
+     "cache_write": 0.125,
+     "context_over_200k": {
+      "cache_read": 0.02,
+      "cache_write": 0.25,
+      "input": 0.2,
+      "output": 0.75
+     },
+     "input": 0.1,
+     "output": 0.5,
+     "tiers": [
+      {
+       "cache_read": 0.02,
+       "cache_write": 0.25,
+       "input": 0.2,
+       "output": 0.75,
+       "tier": {
+        "size": 272000,
+        "type": "context"
+       }
+      }
+     ]
+    },
+    "id": "gpt-6-luna"
+   },
+   "gpt-6.1-sol": {
+    "cost": {
+     "cache_read": 0.1,
+     "cache_write": 2.5,
+     "context_over_200k": {
+      "cache_read": 0.2,
+      "cache_write": 5,
+      "input": 4,
+      "output": 15
+     },
+     "input": 2,
+     "output": 10,
+     "tiers": [
+      {
+       "cache_read": 0.2,
+       "cache_write": 5,
+       "input": 4,
+       "output": 15,
+       "tier": {
+        "size": 272000,
+        "type": "context"
+       }
+      }
+     ]
+    },
+    "id": "gpt-6.1-sol"
+   },
+   "gpt-6.2-sol": {
+    "cost": {
+     "cache_read": 0.1,
+     "cache_write": 2.5,
+     "context_over_200k": {
+      "cache_read": 0.2,
+      "cache_write": 5,
+      "input": 4,
+      "output": 15
+     },
+     "input": 2,
+     "output": 10,
+     "tiers": [
+      {
+       "cache_read": 0.2,
+       "cache_write": 5,
+       "input": 4,
+       "output": 15,
+       "tier": {
+        "size": 272000,
+        "type": "context"
+       }
+      }
+     ]
+    },
+    "id": "gpt-6.2-sol"
+   }
+  }
+ },
+ "opencode-go": {
+  "id": "opencode-go",
+  "models": {
+   "claude-haiku-5-5": {
+    "cost": {
+     "cache_read": 0.01,
+     "cache_write": 0.125,
+     "input": 0.1,
+     "output": 0.5,
+     "tiers": [
+      {
+       "cache_read": 0.05,
+       "cache_write": 0.625,
+       "input": 0.5,
+       "output": 2.5,
+       "tier": {
+        "size": 100000,
+        "type": "context"
+       }
+      }
+     ]
+    },
+    "id": "claude-haiku-5-5"
+   },
+   "gpt-6-luna": {
+    "cost": {
+     "cache_read": 0.01,
+     "cache_write": 0.125,
+     "context_over_200k": {
+      "cache_read": 0.02,
+      "cache_write": 0.25,
+      "input": 0.2,
+      "output": 0.75
+     },
+     "input": 0.1,
+     "output": 0.5,
+     "tiers": [
+      {
+       "cache_read": 0.02,
+       "cache_write": 0.25,
+       "input": 0.2,
+       "output": 0.75,
+       "tier": {
+        "size": 272000,
+        "type": "context"
+       }
+      }
+     ]
+    },
+    "id": "gpt-6-luna"
+   }
+  }
+ }
+}
