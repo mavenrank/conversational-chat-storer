@@ -10,6 +10,7 @@ import type { Message, Turn } from "@/lib/types";
 import { ChatHeader, Notice, TranscriptSkeleton } from "../TranscriptView";
 import { TurnView } from "./TurnView";
 import { Minimap } from "./Minimap";
+import { FindBar } from "./FindBar";
 
 /**
  * A chat as turns: the prompt, one line for the work, the answer.
@@ -87,6 +88,20 @@ export function ChatView({
   // `?turn=` and the minimap: load back to the turn, then scroll to it.
   const [target, setTarget] = useState<number | undefined>(initialTurn);
   useEffect(() => setTarget(initialTurn), [initialTurn]);
+
+  // Ctrl+F finds in the chat: the list only renders what's on screen.
+  const [finding, setFinding] = useState(false);
+  useEffect(() => {
+    if (compact) return;
+    function onKey(event: KeyboardEvent) {
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "f") {
+        event.preventDefault();
+        setFinding(true);
+      }
+    }
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [compact]);
   useEffect(() => {
     if (target === undefined || !pages.data) return;
     if (target === 0 && earliest > 0) {
@@ -184,8 +199,12 @@ export function ChatView({
         compact={compact}
         onOpenSubagent={onOpenSubagent}
         showApprovalReviews={showApprovalReviews}
+        onFind={() => setFinding(true)}
       />
       <div className="relative min-h-0 min-w-0 flex-1">
+        {finding && (
+          <FindBar sessionId={sessionId} onJump={setTarget} onClose={() => setFinding(false)} />
+        )}
         {total === 0 ? (
           <Notice>No prompts in this chat yet</Notice>
         ) : pages.isLoading ? (

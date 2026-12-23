@@ -3,7 +3,8 @@
 import type {
   ArchiveStats,
   Block,
-  SearchHit,
+  SearchParams,
+  SearchResponse,
   SessionDetail,
   SessionSummary,
   SourceStatus,
@@ -44,9 +45,10 @@ export function isNotFound(error: unknown): boolean {
   return error instanceof ApiError && error.status === 404;
 }
 
-async function get<T>(path: string): Promise<T> {
+async function get<T>(path: string, signal?: AbortSignal): Promise<T> {
   const response = await fetch(path, {
     headers: { Accept: "application/json" },
+    signal,
   });
   if (!response.ok) {
     throw new ApiError(
@@ -130,8 +132,15 @@ export const api = {
     return response.text();
   },
 
-  search: (query: string) =>
-    get<SearchHit[]>(`/api/search?q=${encodeURIComponent(query)}`),
+  search: (params: SearchParams, signal?: AbortSignal) => {
+    const query = new URLSearchParams({ q: params.q });
+    params.source?.forEach((s) => query.append("source", s));
+    if (params.device) query.set("device", params.device);
+    if (params.chat) query.set("chat", params.chat);
+    if (params.since) query.set("since", params.since);
+    if (params.limit) query.set("limit", String(params.limit));
+    return get<SearchResponse>(`/api/search?${query}`, signal);
+  },
 
   stats: () => get<Stats>("/api/stats"),
   timeseries: (params: {

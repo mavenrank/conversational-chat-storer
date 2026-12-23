@@ -7,7 +7,7 @@ Endpoints:
 ``GET  /api/sessions/{id}``               transcript with heavy payloads elided
 ``GET  /api/sessions/{id}/blocks/{ref}``  one block's full payload (accordions)
 ``GET  /api/sessions/{id}/markdown``      export
-``GET  /api/search``                      full-text across transcripts
+``GET  /api/search``                      full-text over every backed-up chat (fts.py)
 ``GET  /api/stats``                       totals for the dashboard
 ``GET  /api/stats/timeseries``            values per day or week, split by one dimension
 ``GET  /api/stats/overview``              today, 26 weeks of days, busiest projects
@@ -37,6 +37,7 @@ from ccsweb import activity, delta, stats, tail
 from ccsweb.archive import ArchiveWorker
 from ccsweb.config import device_name, get_settings
 from ccsweb.export.markdown import session_to_markdown
+from ccsweb.fts import SearchIndex
 from ccsweb.index import Indexer
 from ccsweb.lazy import elide_session, locate_block
 from ccsweb.links import AgentRun, Family, family, runs
@@ -45,7 +46,6 @@ from ccsweb.peers import PeerUnavailable
 from ccsweb.pricing import catalog as prices
 from ccsweb.pricing.service import CostService
 from ccsweb.registry import Registry, SourceStatus
-from ccsweb.search import SearchHit, search_sessions
 from ccsweb.sources.t3state import T3State
 from ccsweb.turns import Turn, TurnHeader, build_turns, header, mark_running
 
@@ -67,10 +67,18 @@ _delta.on_change = _registry.index.touch
 _t3 = T3State()
 _t3.on_change = _registry.index.touch
 _backups = ArchiveWorker(_archive, _registry, _indexer.initial_done)
+# Search reads only the backups, so other machines are never asked for anything.
+_search = SearchIndex(get_settings().archive_root.parent / "search.sqlite")
+
+
 # New copies can bring back chats a tool deleted, and the toolbar shows backup state.
-_backups.on_done = lambda result: (
-    _registry.index.touch() if result.added or result.updated else None
-)
+def _backed_up(result) -> None:
+    if result.added or result.updated:
+        _registry.index.touch()
+        _search.poke()
+
+
+_backups.on_done = _backed_up
 
 
 def start_background() -> None:
@@ -80,6 +88,11 @@ def start_background() -> None:
     _backups.start()
     _prices.start()
     _delta.start()
+    _search.start(
+        lambda: {e.id: e.content_hash for e in _archive.load_index().values()},
+        _archive.load,
+        _indexer.initial_done,
+    )
 
 
 def stop_background() -> None:
@@ -87,6 +100,7 @@ def stop_background() -> None:
     _backups.stop()
     _prices.stop()
     _delta.stop()
+    _search.stop()
 
 
 # Responses are built once per index version and query, then served as bytes;
@@ -732,13 +746,117 @@ def get_session(session_id: str, full: bool = Query(default=False)) -> SessionDe
     return elide_session(session, get_settings().elide_threshold_bytes)
 
 
-@router.get("/search", response_model=list[SearchHit])
+class SearchTurnHit(BaseModel):
+    turn: int
+    #: ``prompt``, ``answer`` or ``work`` (commands, paths, agent tasks).
+    part: str
+    #: Text around the match; matches sit between \x02 and \x03.
+    snippet: str
+
+
+class SearchResult(BaseModel):
+    session: SessionSummary
+    hits: list[SearchTurnHit]
+    #: The title matched too.
+    in_title: bool = False
+
+
+class SearchOut(BaseModel):
+    query: str
+    #: The index has covered every backup at least once.
+    ready: bool
+    progress: tuple[int, int]
+    results: list[SearchResult]
+    #: Chats with more hits than were returned.
+    truncated: bool = False
+
+
+@router.get("/search", response_model=SearchOut)
 def search(
-    q: str = Query(min_length=2),
+    q: str = Query(min_length=2, max_length=200),
     source: list[str] | None = Query(default=None),
-    limit: int = Query(default=50, ge=1, le=200),
-) -> list[SearchHit]:
-    return search_sessions(_registry, q, sources=source, limit=limit)
+    device: str | None = Query(default=None, description="a machine name, or 'local'"),
+    chat: str | None = Query(default=None, description="only this chat (find in chat)"),
+    since: str | None = Query(default=None, description="ISO date; chats active since"),
+    limit: int = Query(default=40, ge=1, le=200),
+    include_reviews: bool = Query(default=False, description="Codex approval reviews too"),
+) -> SearchOut:
+    """Chats matching ``q``, best first, each with the turns that matched."""
+    rows = {
+        s.id: s
+        for s in _registry.list_sessions(
+            include_subagents=True, include_approval_reviews=True, include_forks=True
+        )
+    }
+    for summary in _archive.summaries().values():
+        rows.setdefault(summary.id, summary)
+
+    def keep(summary: SessionSummary) -> bool:
+        # Reviews quote the chat they review, so they would echo every match.
+        if summary.is_approval_review and not include_reviews and summary.id != chat:
+            return False
+        if source and summary.source not in source:
+            return False
+        if device and (summary.device or "local") != device:
+            return False
+        if since:
+            stamp = summary.updated_at or summary.created_at
+            if stamp is None or stamp.isoformat()[:10] < since[:10]:
+                return False
+        return True
+
+    needle = q.strip().casefold()
+    # Find in chat wants every matching turn; the search page wants a few per chat.
+    per_chat = 500 if chat else 6
+    results: dict[str, SearchResult] = {}
+    truncated = False
+    for hit in _search.search(q, chat=chat, limit=1000 if chat else 3000):
+        summary = rows.get(hit.chat)
+        if summary is None or not keep(summary):
+            continue
+        result = results.get(hit.chat)
+        if result is None:
+            if len(results) >= limit:
+                truncated = True
+                continue
+            result = results[hit.chat] = SearchResult(
+                session=summary, hits=[], in_title=needle in summary.title.casefold()
+            )
+        if len(result.hits) < per_chat:
+            result.hits.append(SearchTurnHit(turn=hit.turn, part=hit.part, snippet=hit.snippet))
+        else:
+            truncated = True
+    # Titles: the only match possible for two letters, and a strong one otherwise.
+    titled: list[SearchResult] = []
+    if not chat:
+        for summary in rows.values():
+            if summary.id not in results and needle in summary.title.casefold() and keep(summary):
+                titled.append(SearchResult(session=summary, hits=[], in_title=True))
+        titled.sort(key=lambda r: _stamp(r.session), reverse=True)
+    # Every hit is the literal text, so recency orders them better than rank:
+    # title and text first, then text, then titles alone; newest first in each.
+    found = sorted(results.values(), key=lambda r: _stamp(r.session), reverse=True)
+    for result in found:
+        result.hits.sort(key=lambda h: h.turn)
+    ordered = [r for r in found if r.in_title] + [r for r in found if not r.in_title] + titled
+    if len(ordered) > limit:
+        truncated = True
+    return SearchOut(
+        query=q,
+        ready=_search.ready,
+        progress=_search.progress,
+        results=ordered[:limit],
+        truncated=truncated,
+    )
+
+
+def _stamp(summary: SessionSummary) -> float:
+    stamp = summary.updated_at or summary.created_at
+    if stamp is None:
+        return 0.0
+    if stamp.tzinfo is None:
+        stamp = stamp.replace(tzinfo=UTC)
+    return stamp.timestamp()
 
 
 @router.get("/stats", response_model=StatsOut)

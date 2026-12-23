@@ -5,6 +5,7 @@
 
 import { infiniteQueryOptions, keepPreviousData, queryOptions } from "@tanstack/react-query";
 import { api, isNotFound } from "./api";
+import type { SearchParams } from "./types";
 
 export type SessionFilters = {
   sources?: string[];
@@ -98,6 +99,17 @@ export const queries = {
       queryKey: ["insights", "project", id],
       queryFn: () => api.project(id),
       retry: (count, failure) => !isNotFound(failure) && count < 2,
+    }),
+  // Not under "insights": results are cheap to redo and shouldn't refetch on every change.
+  search: (params: SearchParams) =>
+    queryOptions({
+      queryKey: ["search", params],
+      queryFn: ({ signal }) => api.search(params, signal),
+      enabled: params.q.trim().length >= 2,
+      placeholderData: keepPreviousData,
+      staleTime: 30_000,
+      // While the index is still building, check back for more results.
+      refetchInterval: (query) => (query.state.data && !query.state.data.ready ? 5000 : false),
     }),
   delta: () => queryOptions({ queryKey: ["delta"], queryFn: api.delta }),
   costs: () =>

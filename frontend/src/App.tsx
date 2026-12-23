@@ -1,4 +1,6 @@
 import { useEffect, useState } from "react";
+import { CommandPalette } from "./components/CommandPalette";
+import type { SessionSummary } from "./lib/types";
 import { Outlet, useNavigate, useParams } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { queries } from "@/lib/queries";
@@ -18,6 +20,8 @@ import {
   useSidebar,
 } from "@/components/ui/sidebar";
 import { ResizablePanel, ResizablePanelGroup } from "@/components/ui/resizable";
+
+const EMPTY: SessionSummary[] = [];
 
 /** The layout every page shares: top bar, history sidebar, tabs, the page. */
 export function Shell() {
@@ -135,6 +139,8 @@ function ShellContent() {
           setPrefs({ showApprovalReviews: value })
         }
       />
+
+      <CommandPalette sessions={sessions ?? EMPTY} />
 
       <ResizablePanelGroup
         key={isMobile ? "mobile-history" : "desktop-history"}

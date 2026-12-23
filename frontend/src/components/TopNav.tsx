@@ -2,6 +2,7 @@ import {
   DatabaseBackup,
   MessagesSquare,
   Moon,
+  Search,
   Settings,
   Sun,
   X,
@@ -71,6 +72,15 @@ export function TopNav(props: NavProps) {
       </nav>
       <div className="ml-auto flex min-w-0 items-center gap-1 sm:gap-2">
         <LiveStatus />
+        <Link
+          to="/search"
+          title="Search every chat (Ctrl+K to jump)"
+          className="hidden h-8 items-center gap-2 rounded-md border border-border px-2 text-xs text-muted-foreground hover:bg-accent hover:text-foreground sm:inline-flex"
+        >
+          <Search size={14} />
+          <span className="hidden lg:inline">Search</span>
+          <kbd className="hidden rounded border border-border px-1 text-[0.6875rem] lg:inline">Ctrl K</kbd>
+        </Link>
         {stats && (
           <Tooltip>
             <TooltipTrigger asChild>

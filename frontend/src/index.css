@@ -601,6 +601,7 @@
   --series-6: #008a17;
   --series-7: #6a4ce2;
   --series-8: #ec4647;
+  --search-hit: #fde68a;
   --chart-grid: #e7e7e7;
   --chart-axis: #c2c2c2;
   /* Sequential blue, near-zero closest to the surface. */
@@ -620,6 +621,7 @@
   --series-6: #0aac23;
   --series-7: #9887ef;
   --series-8: #eb6263;
+  --search-hit: #6b5310;
   --chart-grid: #303030;
   --chart-axis: #474747;
   --seq-0: hsl(var(--muted));

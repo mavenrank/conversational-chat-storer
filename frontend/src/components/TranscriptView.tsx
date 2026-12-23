@@ -12,6 +12,7 @@ import {
   MessagesSquare,
   Rows3,
   ShieldCheck,
+  TextSearch,
 } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 import { queries } from "@/lib/queries";
@@ -156,11 +157,14 @@ export function ChatHeader({
   compact = false,
   onOpenSubagent,
   showApprovalReviews = false,
+  onFind,
 }: {
   data: SessionDetail;
   compact?: boolean;
   onOpenSubagent?: (id: string, title: string, isApprovalReview?: boolean) => void;
   showApprovalReviews?: boolean;
+  /** Opens find in this chat. */
+  onFind?: () => void;
 }) {
   const cost = formatCost(data.usage.cost_usd);
   const estimate = data.cost_estimate;
@@ -173,6 +177,17 @@ export function ChatHeader({
       </h1>
       {!compact && (
         <div className="flex shrink-0 items-center gap-1">
+          {onFind && (
+            <button
+              type="button"
+              onClick={onFind}
+              aria-label="Find in this chat"
+              title="Find in this chat (Ctrl+F)"
+              className="inline-flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              <TextSearch size={15} />
+            </button>
+          )}
           <LayoutToggle />
           <CopyButton
             title="Copy chat as Markdown"

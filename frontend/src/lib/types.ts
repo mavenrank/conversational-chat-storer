@@ -204,10 +204,34 @@ export interface SourceStatus {
   error: string | null;
 }
 
-export interface SearchHit {
+export interface SearchTurnHit {
+  turn: number;
+  part: "prompt" | "answer" | "work";
+  /** Plain text; matches sit between \x02 and \x03 (see lib/search.ts). */
+  snippet: string;
+}
+
+export interface SearchResult {
   session: SessionSummary;
-  field: "title" | "message";
-  excerpt: string;
+  hits: SearchTurnHit[];
+  in_title: boolean;
+}
+
+export interface SearchResponse {
+  query: string;
+  ready: boolean;
+  progress: [number, number];
+  results: SearchResult[];
+  truncated: boolean;
+}
+
+export interface SearchParams {
+  q: string;
+  source?: string[];
+  device?: string;
+  chat?: string;
+  since?: string;
+  limit?: number;
 }
 
 export interface Stats {
