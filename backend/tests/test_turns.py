@@ -183,3 +183,33 @@ def test_outline_and_turn_pages(monkeypatch):
     page = client.get("/api/sessions/claude:t/turns?start=0").json()
     assert len(page["turns"]) == 16 and page["start"] == 0
     routes._parsed.clear()
+
+
+def test_tail_sends_only_what_changed_at_the_end():
+    from ccsweb.tail import TailState, diff
+
+    messages = [
+        user(0, "one"),
+        assistant(1, TextBlock(text="a")),
+        user(2, "two"),
+        assistant(3, TextBlock(text="b")),
+        user(4, "three"),
+        assistant(5, bash()),
+    ]
+    state = TailState()
+    first = diff(state, chat(*messages), build_turns(chat(*messages)), 10_000)
+    assert [t["index"] for t in first["turns"]] == [1, 2]
+    assert sorted(int(k) for k in first["messages"]) == [2, 3, 4, 5]
+
+    assert diff(state, chat(*messages), build_turns(chat(*messages)), 10_000) is None
+
+    grown = [*messages, assistant(6, TextBlock(text="done"))]
+    update = diff(state, chat(*grown), build_turns(chat(*grown)), 10_000)
+    assert [t["index"] for t in update["turns"]] == [2]
+    assert list(update["messages"]) == ["6"]
+    assert update["turns"][0]["answer"] == ["6.0"]
+
+    longer = [*grown, user(7, "four")]
+    update = diff(state, chat(*longer), build_turns(chat(*longer)), 10_000)
+    assert [t["index"] for t in update["turns"]] == [3]
+    assert update["total"] == 4

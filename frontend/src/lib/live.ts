@@ -9,6 +9,7 @@
 
 import { useEffect, useSyncExternalStore } from "react";
 import { useQueryClient, type QueryClient } from "@tanstack/react-query";
+import { tailed } from "./tail";
 
 /** Queries that summarise the whole index; any change can affect them. */
 const LISTINGS = [
@@ -65,7 +66,11 @@ export function applyIndexEvent(
     return;
   }
   for (const id of event.changed)
-    client.invalidateQueries({ queryKey: ["session", id] });
+    client.invalidateQueries({
+      queryKey: ["session", id],
+      // A chat on screen gets its new turns from its tail (lib/tail.ts).
+      predicate: (query) => !(tailed.has(id) && query.queryKey[2] === "turns"),
+    });
 }
 
 /**

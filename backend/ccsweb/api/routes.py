@@ -21,13 +21,14 @@ import threading
 from collections import OrderedDict
 from collections.abc import Callable
 from datetime import UTC, datetime
+from pathlib import Path
 from time import monotonic
 
 from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import PlainTextResponse, Response, StreamingResponse
 from pydantic import BaseModel, TypeAdapter
 
-from ccsweb import delta
+from ccsweb import delta, tail
 from ccsweb.archive import ArchiveWorker
 from ccsweb.config import device_name, get_settings
 from ccsweb.export.markdown import session_to_markdown
@@ -440,6 +441,73 @@ def _turn_page(
         start=first,
         turns=page,
         messages=dict(zip(covered, view.messages, strict=True)),
+    )
+
+
+def _tail_payload(session_id: str, state: tail.TailState) -> dict | None:
+    session = _registry.get_session(session_id, use_archive=False)
+    if session is None:
+        return None
+    turns = build_turns(session)
+    mark_running(turns, session.run_status == "running")
+    return tail.diff(state, session, turns, get_settings().elide_threshold_bytes)
+
+
+@router.get("/sessions/{session_id:path}/tail")
+async def tail_chat(request: Request, session_id: str) -> Response:
+    """Server-sent ``turns`` events while a chat on this machine changes.
+
+    The browser opens this only for the chat on screen. The chat's file is
+    checked every tenth of a second; 250 ms after it changes (at most once a
+    second), the chat is reparsed and the changed turns and messages are sent
+    (see tail.py). Parsing only the appended lines would make this cheaper for
+    very long chats; it is not done yet.
+    Chats from other machines have no tail: their peers are polled as usual.
+    """
+    row = _registry.index.get(session_id)
+    if row is None or row.device or not row.source_path:
+        return Response(status_code=204)
+    path = Path(row.source_path)
+
+    def stamp() -> tuple[int, int] | None:
+        try:
+            info = path.stat()
+        except OSError:
+            return None
+        return info.st_mtime_ns, info.st_size
+
+    async def stream():
+        yield "retry: 3000\n\n"
+        state = tail.TailState()
+        seen = stamp()
+        due: float | None = monotonic() - 1  # send the current tail first
+        parsed_at = 0.0
+        last_sent = monotonic()
+        while not await request.is_disconnected():
+            now = monotonic()
+            current = stamp()
+            if current != seen:
+                # Settle for 250 ms, and reparse at most once a second: a long
+                # chat takes about half a second to parse.
+                seen, due = current, max(now + 0.25, parsed_at + 1.0)
+            if due is not None and now >= due:
+                due, parsed_at = None, now
+                try:
+                    payload = await asyncio.to_thread(_tail_payload, session_id, state)
+                except Exception:  # noqa: BLE001 - a bad parse must not end the stream
+                    payload = None
+                if payload:
+                    yield f"event: turns\ndata: {json.dumps(payload)}\n\n"
+                    last_sent = now
+            if now - last_sent >= 15:
+                yield ": keep-alive\n\n"
+                last_sent = now
+            await asyncio.sleep(0.1)
+
+    return StreamingResponse(
+        stream(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )
 
 

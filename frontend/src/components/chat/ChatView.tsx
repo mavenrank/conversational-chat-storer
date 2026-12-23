@@ -3,6 +3,7 @@ import { LegendList, type LegendListRef } from "@legendapp/list/react";
 import { FileQuestion, RotateCw } from "lucide-react";
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { queries } from "@/lib/queries";
+import { useChatTail, usePageVisible } from "@/lib/tail";
 import { isNotFound } from "@/lib/api";
 import type { Message, Turn } from "@/lib/types";
 import { ChatHeader, Notice, TranscriptSkeleton } from "../TranscriptView";
@@ -65,6 +66,10 @@ export function ChatView({
     () => (earliest > 0 ? turns.filter((t) => t.index !== 0) : turns),
     [turns, earliest],
   );
+
+  // Follow the agent while this chat is on screen.
+  const visible = usePageVisible();
+  useChatTail(sessionId, visible && Boolean(pages.data));
 
   const list = useRef<LegendListRef>(null);
   const loadEarlier = useCallback(() => {
