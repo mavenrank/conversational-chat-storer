@@ -16,6 +16,7 @@ from ccsweb.models.blocks import (
     ToolUseBlock,
 )
 from ccsweb.models.session import (
+    Activity,
     Message,
     ProjectRef,
     Role,
@@ -26,6 +27,7 @@ from ccsweb.models.session import (
 )
 
 __all__ = [
+    "Activity",
     "Block",
     "CommandDetail",
     "FileEditDetail",

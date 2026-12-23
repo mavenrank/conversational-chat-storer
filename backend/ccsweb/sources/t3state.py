@@ -16,6 +16,7 @@ import json
 import logging
 import sqlite3
 import threading
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from time import monotonic
@@ -52,6 +53,12 @@ class T3Thread:
     root: str | None = None
     #: CCS chat ids of the native transcripts behind this thread.
     chats: list[str] = field(default_factory=list)
+    settled: bool = False
+    running: bool = False
+    #: Open approvals and questions waiting for the person.
+    pending_requests: int = 0
+    #: Background tasks the agent started and has not collected.
+    background: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -80,6 +87,8 @@ class T3Snapshot:
 
 class T3State:
     def __init__(self, path: Path = DEFAULT_PATH, min_interval: float = 5.0) -> None:
+        #: Called after a re-read, so listings that show activity refresh.
+        self.on_change: Callable[[], None] | None = None
         self.path = path
         self.min_interval = min_interval
         self._lock = threading.Lock()
@@ -112,6 +121,8 @@ class T3State:
             try:
                 self._snapshot = self._read()
                 self._stamp = stamp
+                if self.on_change:
+                    self.on_change()
             except _Unsupported as exc:
                 log.warning("T3 Code state not read: %s", exc)
                 self._disabled = True
@@ -161,8 +172,10 @@ def _load(connection: sqlite3.Connection) -> T3Snapshot:
     for thread_id, title, created_at, payload in connection.execute(
         "SELECT thread_id, title, created_at, payload_json FROM orchestration_v2_projection_threads"
     ):
-        lineage = _json(payload).get("lineage") or {}
+        data = _json(payload)
+        lineage = data.get("lineage") or {}
         snapshot.threads[thread_id] = T3Thread(
+            settled=data.get("settledAt") is not None,
             id=thread_id,
             title=title or "",
             created_at=created_at,
@@ -182,6 +195,28 @@ def _load(connection: sqlite3.Connection) -> T3Snapshot:
         if chat not in thread.chats:
             thread.chats.append(chat)
         snapshot.by_chat[chat] = thread_id
+    for thread_id, payload in connection.execute(
+        "SELECT thread_id, payload_json FROM orchestration_v2_projection_provider_threads"
+    ):
+        thread = snapshot.threads.get(thread_id)
+        tasks = _json(payload).get("pendingBackgroundTasks") or []
+        if thread is not None and isinstance(tasks, list):
+            for task in tasks:
+                if isinstance(task, dict):
+                    thread.background.append(str(task.get("description") or "background task"))
+    _optional(
+        connection,
+        "SELECT thread_id FROM orchestration_v2_projection_runs WHERE status = 'running'",
+        lambda thread: setattr(thread, "running", True),
+        snapshot,
+    )
+    _optional(
+        connection,
+        "SELECT thread_id FROM orchestration_v2_projection_runtime_requests"
+        " WHERE status NOT IN ('resolved', 'cancelled', 'expired')",
+        lambda thread: setattr(thread, "pending_requests", thread.pending_requests + 1),
+        snapshot,
+    )
     for parent, child, origin, status, provider, payload in connection.execute(
         "SELECT thread_id, child_thread_id, origin, status, provider, payload_json"
         " FROM orchestration_v2_projection_subagents WHERE child_thread_id IS NOT NULL"
@@ -199,3 +234,15 @@ def _load(connection: sqlite3.Connection) -> T3Snapshot:
             completed_at=data.get("completedAt"),
         )
     return snapshot
+
+
+def _optional(connection, sql: str, apply, snapshot: T3Snapshot) -> None:
+    """Tables used only for activity; older schemas without them are fine."""
+    try:
+        rows = connection.execute(sql).fetchall()
+    except sqlite3.Error:
+        return
+    for (thread_id,) in rows:
+        thread = snapshot.threads.get(thread_id)
+        if thread is not None:
+            apply(thread)

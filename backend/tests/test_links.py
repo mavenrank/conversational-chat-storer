@@ -88,3 +88,42 @@ def test_t3_state_reads_only_a_known_schema(tmp_path):
     )
     db.close()
     assert T3State(old, min_interval=0).snapshot().threads == {}
+
+
+def test_activity_comes_from_t3_state_and_run_status():
+    from ccsweb.activity import annotate
+
+    rows = [
+        row("claude:asking"),
+        row("claude:delegating"),
+        row("claude:bg"),
+        row("claude:done"),
+        row("codex:plain", run_status="running"),
+        SessionSummary(id="@mbp/claude:x", source="claude", run_status="idle", device="mbp"),
+    ]
+    snapshot = T3Snapshot(
+        threads={
+            "a": T3Thread(id="a", pending_requests=1),
+            "d": T3Thread(id="d"),
+            "b": T3Thread(id="b", background=["bun build"]),
+            "s": T3Thread(id="s", settled=True),
+            "kid": T3Thread(id="kid", parent="d"),
+        },
+        children={"kid": T3Child("d", "kid", "app_owned", "running", "codex")},
+        by_chat={
+            "claude:asking": "a",
+            "claude:delegating": "d",
+            "claude:bg": "b",
+            "claude:done": "s",
+        },
+    )
+    states = {r.id: r.activity and r.activity.state for r in annotate(rows, snapshot)}
+    assert states == {
+        "claude:asking": "waiting_on_you",
+        "claude:delegating": "delegated",
+        "claude:bg": "waiting_background",
+        "claude:done": "settled",
+        "codex:plain": "working",
+        "@mbp/claude:x": None,
+    }
+    assert rows[0].activity is None  # index rows are not changed

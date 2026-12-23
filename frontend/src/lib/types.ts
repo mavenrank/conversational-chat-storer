@@ -104,6 +104,12 @@ export interface ProjectRef {
   path: string;
 }
 
+export interface Activity {
+  state: "working" | "waiting_on_you" | "waiting_background" | "delegated" | "idle" | "settled";
+  waiting_on: string[];
+  children_running: number;
+}
+
 export interface SessionSummary {
   id: string;
   source: SourceId;
@@ -141,6 +147,8 @@ export interface SessionSummary {
   automation: string;
   /** The tool no longer has it; served from CCS's own backup. */
   from_archive: boolean;
+  /** What the chat is doing now; absent for idle chats CCS knows little about. */
+  activity?: Activity | null;
 }
 
 export interface CostEstimate {

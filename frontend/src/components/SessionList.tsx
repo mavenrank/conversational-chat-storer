@@ -39,6 +39,7 @@ import { cn } from "@/lib/utils";
 import { SourceIcon } from "./SourceIcon";
 import { RunStatus } from "./RunStatus";
 import { RunSpinner } from "./RunSpinner";
+import { activityOf, isActive } from "@/lib/activity";
 import {
   SidebarContent,
   SidebarFooter,
@@ -634,7 +635,7 @@ const SessionRow = memo(function SessionRow({
               <span className="min-w-0 flex-1 truncate text-[0.8125rem] font-medium leading-5 text-foreground">
                 {session.title || "Untitled chat"}
               </span>
-              {session.run_status === "running" ? (
+              {isActive(activityOf(session).state) ? (
                 <RunStatus session={session} compact />
               ) : (
                 <span className="shrink-0 text-[0.6875rem] tabular-nums text-muted-foreground">

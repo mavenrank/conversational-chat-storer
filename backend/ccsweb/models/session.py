@@ -172,6 +172,17 @@ class CostEstimate(BaseModel):
     no_usage: bool = False
 
 
+class Activity(BaseModel):
+    """What a chat is doing now, for status dots (see ccsweb/activity.py)."""
+
+    state: Literal[
+        "working", "waiting_on_you", "waiting_background", "delegated", "idle", "settled"
+    ]
+    #: What it waits on: questions, background tasks, agents.
+    waiting_on: list[str] = Field(default_factory=list)
+    children_running: int = 0
+
+
 class SessionSummary(BaseModel):
     """List-view metadata. Must be cheap for adapters to produce."""
 
@@ -239,6 +250,8 @@ class SessionSummary(BaseModel):
     source_path: str = ""
     #: The machine that recorded it; ``None`` means this one.
     device: str | None = None
+    #: Filled in for listings from the run status and T3 Code's state.
+    activity: Activity | None = None
 
 
 class SessionDetail(SessionSummary):

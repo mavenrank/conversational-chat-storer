@@ -28,7 +28,7 @@ from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import PlainTextResponse, Response, StreamingResponse
 from pydantic import BaseModel, TypeAdapter
 
-from ccsweb import delta, tail
+from ccsweb import activity, delta, tail
 from ccsweb.archive import ArchiveWorker
 from ccsweb.config import device_name, get_settings
 from ccsweb.export.markdown import session_to_markdown
@@ -60,6 +60,7 @@ _delta = delta.DeltaLink(get_settings().archive_root.parent / "delta-projects.js
 _delta.on_change = _registry.index.touch
 # T3 Code's own record of which thread started which (read-only, see t3state.py).
 _t3 = T3State()
+_t3.on_change = _registry.index.touch
 _backups = ArchiveWorker(_archive, _registry, _indexer.initial_done)
 # New copies can bring back chats a tool deleted, and the toolbar shows backup state.
 _backups.on_done = lambda result: (
@@ -179,6 +180,8 @@ def list_sessions(
             include_forks=include_forks,
             include_peers=not local_only,
         )[offset : offset + limit]
+        if not local_only:
+            sessions = activity.annotate(sessions, _t3.snapshot())
         if with_costs:
             # Index rows are shared; priced copies are made for this response only.
             sessions = [
@@ -264,8 +267,13 @@ async def events(request: Request) -> StreamingResponse:
     async def stream():
         seen: int | None = None
         last_sent = monotonic()
+        t3_checked = 0.0
         yield "retry: 3000\n\n"
         while not await request.is_disconnected():
+            # T3 Code's state is re-read every 5 s; a change bumps the index.
+            if monotonic() - t3_checked >= 5:
+                t3_checked = monotonic()
+                await asyncio.to_thread(_t3.snapshot)
             index = _registry.index
             version = index.version
             if version != seen:
@@ -391,6 +399,7 @@ def get_outline(request: Request, session_id: str) -> Response:
     session, turns, stamp = _parsed_chat(session_id)
     meta = session.model_copy(update={"messages": []})
     meta.cost_estimate = _costs.session(session)
+    meta = activity.annotate([meta], _t3.snapshot())[0]
     body = OutlineOut(
         id=session_id, version=_version_of(stamp), session=meta, turns=[header(t) for t in turns]
     ).model_dump_json()
