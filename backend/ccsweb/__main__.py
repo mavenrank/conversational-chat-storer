@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import sys
 
 
 def main() -> None:
@@ -64,6 +65,10 @@ def main() -> None:
     for host in hosts:
         family = socket.AF_INET6 if ":" in host else socket.AF_INET
         sock = socket.socket(family, socket.SOCK_STREAM)
+        if sys.platform != "win32":
+            # Lets a restart take the port back while the old connections close.
+            # Not on Windows, where it would let another program bind the same port.
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         sock.bind((host, args.port))
         sockets.append(sock)
     config = uvicorn.Config("ccsweb.api.app:app", port=args.port, proxy_headers=False)
