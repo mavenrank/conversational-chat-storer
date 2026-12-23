@@ -27,6 +27,7 @@ import { ProjectBadge } from "./ProjectBadge";
 import { CopyButton } from "./CopyButton";
 import { MessageView } from "./MessageView";
 import { ChatView } from "./chat/ChatView";
+import { FamilyPanel } from "./chat/FamilyPanel";
 import { usePrefs } from "@/lib/prefs";
 
 export function TranscriptView({
@@ -361,9 +362,7 @@ export function ChatHeader({
         )}
       </div>
     </details>
-    {data.subagents.length > 0 && onOpenSubagent && (
-      <SubagentList subagents={data.subagents} onOpen={onOpenSubagent} />
-    )}
+    <FamilyPanel sessionId={data.id} onOpenBeside={onOpenSubagent} />
     {showApprovalReviews &&
       (data.approval_reviews?.length ?? 0) > 0 &&
       onOpenSubagent && (

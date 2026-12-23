@@ -14,6 +14,7 @@ import type {
   Subscription,
   DeltaMatches,
   ChatOutline,
+  Family,
   TurnPage,
 } from "./types";
 
@@ -79,6 +80,9 @@ export const api = {
   },
 
   session: (id: string) => get<SessionDetail>(`/api/sessions/${encodeURI(id)}`),
+
+  /** The chat's whole family of agents. */
+  family: (id: string) => get<Family>(`/api/sessions/${encodeURI(id)}/family`),
 
   /** The chat's header and every turn's header. */
   outline: (id: string) =>

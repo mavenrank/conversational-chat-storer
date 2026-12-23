@@ -1,0 +1,90 @@
+"""Families of agents from chat records and T3 Code's state."""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+
+from ccsweb.links import family
+from ccsweb.models import SessionSummary
+from ccsweb.sources.t3state import T3Child, T3Snapshot, T3State, T3Thread
+
+
+def row(id: str, **kw) -> SessionSummary:
+    return SessionSummary(id=id, source=id.split(":")[0], title=id, **kw)
+
+
+def test_native_and_t3_links_make_one_tree():
+    rows = [
+        row("claude:root"),
+        row("claude:agent-1", is_subagent=True, parent_session_id="claude:root"),
+        row("codex:child", models=["gpt-6-luna"]),
+    ]
+    snapshot = T3Snapshot(
+        threads={
+            "t-root": T3Thread(id="t-root", chats=["claude:root"]),
+            "t-child": T3Thread(
+                id="t-child", parent="t-root", relationship="subagent", chats=["codex:child"]
+            ),
+            "t-gone": T3Thread(id="t-gone", title="Lost task", parent="t-root"),
+            "t-native": T3Thread(id="t-native", parent="t-root"),
+        },
+        children={
+            "t-child": T3Child(
+                "t-root", "t-child", "app_owned", "completed", "codex", "gpt-6-luna"
+            ),
+            "t-gone": T3Child(
+                "t-root", "t-gone", "app_owned", "failed", "codex", title="Lost task"
+            ),
+            "t-native": T3Child("t-root", "t-native", "provider_native", "completed", "claude"),
+        },
+    )
+    tree = family("codex:child", rows, snapshot)
+    assert tree.root == "claude:root"
+    by_id = {node.id: node for node in tree.nodes}
+    assert by_id["claude:agent-1"].kind == "subagent"
+    assert by_id["codex:child"].kind == "delegate"
+    assert by_id["codex:child"].status == "completed"
+    assert by_id["t3:t-gone"].title == "Lost task" and not by_id["t3:t-gone"].listed
+    assert "t3:t-native" not in by_id  # already linked from the transcript
+
+
+def test_t3_state_reads_only_a_known_schema(tmp_path):
+    path = tmp_path / "statev2.sqlite"
+    db = sqlite3.connect(path)
+    db.executescript(
+        """
+        CREATE TABLE effect_sql_migrations (migration_id INTEGER);
+        INSERT INTO effect_sql_migrations VALUES (164);
+        CREATE TABLE orchestration_v2_projection_threads
+          (thread_id TEXT, title TEXT, created_at TEXT, payload_json TEXT);
+        CREATE TABLE orchestration_v2_projection_provider_threads
+          (thread_id TEXT, provider TEXT, payload_json TEXT);
+        CREATE TABLE orchestration_v2_projection_subagents
+          (thread_id TEXT, child_thread_id TEXT, origin TEXT, status TEXT,
+           provider TEXT, payload_json TEXT);
+        """
+    )
+    lineage = {"lineage": {"parentThreadId": "a", "relationshipToParent": "subagent"}}
+    db.execute(
+        "INSERT INTO orchestration_v2_projection_threads VALUES ('b', 'Child', '2026', ?)",
+        (json.dumps(lineage),),
+    )
+    db.execute(
+        "INSERT INTO orchestration_v2_projection_provider_threads VALUES ('b', 'codex', ?)",
+        (json.dumps({"nativeThreadRef": {"nativeId": "n1"}}),),
+    )
+    db.commit()
+    db.close()
+    snapshot = T3State(path, min_interval=0).snapshot()
+    assert snapshot.by_chat == {"codex:n1": "b"}
+    assert snapshot.threads["b"].parent == "a"
+
+    old = tmp_path / "old.sqlite"
+    db = sqlite3.connect(old)
+    db.executescript(
+        "CREATE TABLE effect_sql_migrations (migration_id INTEGER);"
+        "INSERT INTO effect_sql_migrations VALUES (3);"
+    )
+    db.close()
+    assert T3State(old, min_interval=0).snapshot().threads == {}

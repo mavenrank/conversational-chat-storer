@@ -367,3 +367,26 @@ export interface TurnPage {
   /** The messages these turns cover, keyed by message index. */
   messages: Record<string, Message>;
 }
+
+/** One chat in a family of agents (see backend links.py). */
+export interface FamilyNode {
+  /** A chat id, or `t3:<thread>` for a T3 Code thread CCS does not list. */
+  id: string;
+  parent: string | null;
+  kind: "root" | "subagent" | "delegate" | "review" | "fork";
+  title: string;
+  source: string;
+  model: string;
+  status: string;
+  started_at: string | null;
+  ended_at: string | null;
+  device: string | null;
+  listed: boolean;
+  t3_thread: string | null;
+}
+
+export interface Family {
+  root: string;
+  current: string;
+  nodes: FamilyNode[];
+}

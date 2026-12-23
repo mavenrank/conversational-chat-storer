@@ -34,12 +34,14 @@ from ccsweb.config import device_name, get_settings
 from ccsweb.export.markdown import session_to_markdown
 from ccsweb.index import Indexer
 from ccsweb.lazy import elide_session, locate_block
+from ccsweb.links import Family, family
 from ccsweb.models import Block, Message, SessionDetail, SessionSummary, Usage
 from ccsweb.peers import PeerUnavailable
 from ccsweb.pricing import catalog as prices
 from ccsweb.pricing.service import CostService
 from ccsweb.registry import Registry, SourceStatus
 from ccsweb.search import SearchHit, search_sessions
+from ccsweb.sources.t3state import T3State
 from ccsweb.turns import Turn, TurnHeader, build_turns, header, mark_running
 
 router = APIRouter(prefix="/api")
@@ -56,6 +58,8 @@ _prices.on_change = _costs.reprice_all
 # Delta (the user's project manager) says which project each chat's folder is in.
 _delta = delta.DeltaLink(get_settings().archive_root.parent / "delta-projects.json")
 _delta.on_change = _registry.index.touch
+# T3 Code's own record of which thread started which (read-only, see t3state.py).
+_t3 = T3State()
 _backups = ArchiveWorker(_archive, _registry, _indexer.initial_done)
 # New copies can bring back chats a tool deleted, and the toolbar shows backup state.
 _backups.on_done = lambda result: (
@@ -509,6 +513,23 @@ async def tail_chat(request: Request, session_id: str) -> Response:
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )
+
+
+@router.get("/sessions/{session_id:path}/family", response_model=Family)
+def get_family(request: Request, session_id: str) -> Response:
+    """The chat's whole family of agents: the root it descends from and every run below it."""
+    rows = _registry.list_sessions(
+        include_subagents=True, include_approval_reviews=True, include_forks=True
+    )
+    found = family(session_id, rows, _t3.snapshot())
+    if found is None:
+        raise HTTPException(status_code=404, detail="session not found")
+    body = found.model_dump_json()
+    tag = f'"f.{hashlib.sha1(body.encode()).hexdigest()[:16]}"'
+    headers = {"ETag": tag, "Cache-Control": "no-cache"}
+    if request.headers.get("if-none-match") == tag:
+        return Response(status_code=304, headers=headers)
+    return Response(body, media_type="application/json", headers=headers)
 
 
 @router.get("/sessions/{session_id:path}/markdown", response_class=PlainTextResponse)

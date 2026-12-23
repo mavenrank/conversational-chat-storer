@@ -42,6 +42,12 @@ export const queries = {
       queryFn: () => api.outline(id),
       retry: (count, failure) => !isNotFound(failure) && count < 2,
     }),
+  family: (id: string) =>
+    queryOptions({
+      queryKey: ["session", id, "family"],
+      queryFn: () => api.family(id),
+      retry: false,
+    }),
   firstTurn: (id: string) =>
     queryOptions({
       queryKey: ["session", id, "turns", "first"],

@@ -4,6 +4,7 @@ import { FileQuestion, RotateCw } from "lucide-react";
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { queries } from "@/lib/queries";
 import { useChatTail, usePageVisible } from "@/lib/tail";
+import { useTabs } from "@/lib/tabs";
 import { isNotFound } from "@/lib/api";
 import type { Message, Turn } from "@/lib/types";
 import { ChatHeader, Notice, TranscriptSkeleton } from "../TranscriptView";
@@ -66,6 +67,13 @@ export function ChatView({
     () => (earliest > 0 ? turns.filter((t) => t.index !== 0) : turns),
     [turns, earliest],
   );
+
+  // Chats outside the history list (delegated runs, agent runs) name their
+  // tab from their own header.
+  const title = outline.data?.session.title;
+  useEffect(() => {
+    if (title) useTabs.getState().retitle(new Map([[sessionId, title]]));
+  }, [sessionId, title]);
 
   // Follow the agent while this chat is on screen.
   const visible = usePageVisible();
