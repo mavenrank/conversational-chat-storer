@@ -34,6 +34,10 @@ def main() -> None:
         host=args.host,
         port=args.port,
         reload=args.reload,
+        # Access control trusts the socket address only. Uvicorn would otherwise
+        # take X-Forwarded-For from loopback (or anyone, if FORWARDED_ALLOW_IPS=*),
+        # letting a forwarded header pose as an allowed machine.
+        proxy_headers=False,
     )
 
 
