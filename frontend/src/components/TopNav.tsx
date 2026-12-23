@@ -43,7 +43,7 @@ export function TopNav(props: NavProps) {
         <span className="grid h-6 w-6 place-items-center rounded-md bg-primary text-xs font-bold text-primary-foreground">
           C
         </span>
-        <span className="whitespace-nowrap text-[13px] font-semibold tracking-tight sm:text-sm">
+        <span className="whitespace-nowrap text-[0.8125rem] font-semibold tracking-tight sm:text-sm">
           CCS
         </span>
       </div>
@@ -180,7 +180,7 @@ function SettingsDialog({
       </Dialog.Trigger>
       <Dialog.Portal>
         <Dialog.Overlay className="fixed inset-0 z-50 bg-black/55 backdrop-blur-[2px]" />
-        <Dialog.Content className="fixed left-1/2 top-1/2 z-50 max-h-[calc(85dvh/1.3)] w-[calc(100vw/1.3-32px)] max-w-md -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-xl border border-border bg-background p-5 shadow-2xl outline-none">
+        <Dialog.Content className="fixed left-1/2 top-1/2 z-50 max-h-[85dvh] w-[calc(100vw-2rem)] max-w-md -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-xl border border-border bg-background p-5 shadow-2xl outline-none">
           <div className="flex items-center justify-between">
             <Dialog.Title className="text-base font-semibold">
               Settings
@@ -191,13 +191,13 @@ function SettingsDialog({
               </Button>
             </Dialog.Close>
           </div>
-          <Dialog.Description className="mt-1 text-[13px] text-muted-foreground">
+          <Dialog.Description className="mt-1 text-[0.8125rem] text-muted-foreground">
             Make your chat history comfortable to browse.
           </Dialog.Description>
           <section className="mt-6 space-y-3" aria-label="Appearance">
-            <h3 className="text-[13px] font-semibold">Appearance</h3>
+            <h3 className="text-[0.8125rem] font-semibold">Appearance</h3>
             <div className="flex items-center justify-between gap-4">
-              <span className="text-[13px] text-muted-foreground">Theme</span>
+              <span className="text-[0.8125rem] text-muted-foreground">Theme</span>
               <div className="flex gap-1 rounded-lg border border-border p-1">
                 <Button
                   size="sm"
@@ -223,7 +223,7 @@ function SettingsDialog({
                 </Button>
               </div>
             </div>
-            <div className="flex justify-between text-[13px]">
+            <div className="flex justify-between text-[0.8125rem]">
               <span className="text-muted-foreground">Typeface</span>
               <span>Geist Sans</span>
             </div>
@@ -233,7 +233,7 @@ function SettingsDialog({
             aria-label="Costs and pricing"
           >
             <div className="flex items-center justify-between">
-              <h3 className="text-[13px] font-semibold">Costs and pricing</h3>
+              <h3 className="text-[0.8125rem] font-semibold">Costs and pricing</h3>
               <Button
                 size="sm"
                 variant="ghost"
@@ -252,7 +252,7 @@ function SettingsDialog({
               <p className="text-xs text-muted-foreground">Loading costs…</p>
             ) : (
               <>
-                <div className="flex justify-between text-[13px]">
+                <div className="flex justify-between text-[0.8125rem]">
                   <span className="text-muted-foreground">
                     Recorded by sources
                   </span>
@@ -262,7 +262,7 @@ function SettingsDialog({
                       : `$${costs.recorded_usd.toFixed(2)}`}
                   </span>
                 </div>
-                <div className="flex justify-between gap-3 text-[13px]">
+                <div className="flex justify-between gap-3 text-[0.8125rem]">
                   <span className="text-muted-foreground">
                     API estimates for other chats
                   </span>
@@ -329,8 +329,8 @@ function SettingsDialog({
             className="mt-5 space-y-3 border-t border-border pt-5"
             aria-label="History preferences"
           >
-            <h3 className="text-[13px] font-semibold">History</h3>
-            <label className="flex cursor-pointer items-start gap-3 text-[13px]">
+            <h3 className="text-[0.8125rem] font-semibold">History</h3>
+            <label className="flex cursor-pointer items-start gap-3 text-[0.8125rem]">
               <input
                 type="checkbox"
                 checked={includeSubagents}
@@ -346,7 +346,7 @@ function SettingsDialog({
                 </span>
               </span>
             </label>
-            <label className="flex cursor-pointer items-start gap-3 text-[13px]">
+            <label className="flex cursor-pointer items-start gap-3 text-[0.8125rem]">
               <input
                 type="checkbox"
                 checked={showApprovalReviews}

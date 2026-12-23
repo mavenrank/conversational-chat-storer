@@ -67,7 +67,7 @@ export function Accordion({
     <div className="group/row relative overflow-hidden rounded-md">
       <span
         className={cn(
-          "absolute left-0 top-0 h-full w-[2.5px]",
+          "absolute left-0 top-0 h-full w-[0.1562rem]",
           error ? "bg-destructive" : RAIL[tone],
           "opacity-70 transition-opacity ease-swift group-hover/row:opacity-100",
         )}

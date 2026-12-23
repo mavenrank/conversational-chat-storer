@@ -100,12 +100,12 @@ export function SplitPane({
           <ResizablePanel
             id="parent-transcript"
             defaultSize="55%"
-            minSize={340}
+            minSize="21.25rem"
           >
             {left}
           </ResizablePanel>
           <ResizableHandle withHandle aria-label="Resize transcript panes" />
-          <ResizablePanel id="agent-transcript" defaultSize="45%" minSize={320}>
+          <ResizablePanel id="agent-transcript" defaultSize="45%" minSize="20rem">
             {review}
           </ResizablePanel>
         </ResizablePanelGroup>

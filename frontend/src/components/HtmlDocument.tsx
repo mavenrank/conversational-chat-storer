@@ -46,7 +46,7 @@ export function HtmlDocument({ html }: { html: string }) {
   return (
     <div>
       <div className="flex items-center gap-2 border-b border-border px-4 py-1.5">
-        <span className="text-[11px] font-medium text-muted-foreground">HTML document</span>
+        <span className="text-[0.6875rem] font-medium text-muted-foreground">HTML document</span>
         <div className="ml-auto flex items-center rounded-md border border-border p-0.5">
           {(
             [
@@ -60,7 +60,7 @@ export function HtmlDocument({ html }: { html: string }) {
               onClick={() => setMode(value)}
               aria-pressed={mode === value}
               className={cn(
-                "inline-flex items-center gap-1 rounded px-2 py-0.5 text-[11px]",
+                "inline-flex items-center gap-1 rounded px-2 py-0.5 text-[0.6875rem]",
                 mode === value
                   ? "bg-accent text-foreground"
                   : "text-muted-foreground hover:text-foreground",
@@ -73,7 +73,7 @@ export function HtmlDocument({ html }: { html: string }) {
         </div>
       </div>
       {mode === "code" ? (
-        <pre className="max-h-[30rem] overflow-auto whitespace-pre px-4 py-3 text-[12.5px] leading-[1.7] text-foreground/75">
+        <pre className="max-h-[30rem] overflow-auto whitespace-pre px-4 py-3 text-[0.7812rem] leading-[1.7] text-foreground/75">
           {html}
         </pre>
       ) : (
@@ -85,7 +85,7 @@ export function HtmlDocument({ html }: { html: string }) {
             srcDoc={lockedDocument(html)}
             className="h-[28rem] w-full border-0 bg-white"
           />
-          <p className="flex items-center gap-1.5 px-4 py-1.5 text-[11px] text-muted-foreground">
+          <p className="flex items-center gap-1.5 px-4 py-1.5 text-[0.6875rem] text-muted-foreground">
             <ShieldCheck size={12} />
             Static preview: scripts, forms and network requests are blocked.
           </p>

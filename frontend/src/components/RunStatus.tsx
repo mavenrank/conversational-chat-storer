@@ -22,7 +22,7 @@ export function RunStatus({
   if (compact) return null;
   return (
     <span
-      className="text-[11px] text-muted-foreground"
+      className="text-[0.6875rem] text-muted-foreground"
       title={
         session.run_status === "idle"
           ? "The latest recorded turn ended"

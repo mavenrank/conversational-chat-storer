@@ -26,7 +26,7 @@ export const DropdownMenuContent = forwardRef<
 DropdownMenuContent.displayName = "DropdownMenuContent";
 
 const itemClass =
-  "relative flex cursor-default select-none items-center gap-2 rounded-md px-2 py-1.5 text-[13px] outline-none data-[disabled]:pointer-events-none data-[highlighted]:bg-accent data-[disabled]:opacity-40";
+  "relative flex cursor-default select-none items-center gap-2 rounded-md px-2 py-1.5 text-[0.8125rem] outline-none data-[disabled]:pointer-events-none data-[highlighted]:bg-accent data-[disabled]:opacity-40";
 
 export const DropdownMenuItem = forwardRef<
   React.ElementRef<typeof Menu.Item>,
@@ -84,7 +84,7 @@ export function DropdownMenuLabel({
   return (
     <div
       className={cn(
-        "px-2 pb-1 pt-1.5 text-[11px] font-medium text-muted-foreground",
+        "px-2 pb-1 pt-1.5 text-[0.6875rem] font-medium text-muted-foreground",
         className,
       )}
       {...props}

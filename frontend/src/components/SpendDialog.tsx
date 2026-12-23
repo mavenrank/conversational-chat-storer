@@ -29,13 +29,13 @@ export function SpendDialog() {
       </Dialog.Trigger>
       <Dialog.Portal>
         <Dialog.Overlay className="fixed inset-0 z-50 bg-black/55 backdrop-blur-[2px]" />
-        <Dialog.Content className="fixed left-1/2 top-1/2 z-50 flex max-h-[calc(88dvh/1.3)] w-[calc(100vw/1.3-32px)] max-w-3xl -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-xl border border-border bg-background shadow-2xl outline-none">
+        <Dialog.Content className="fixed left-1/2 top-1/2 z-50 flex max-h-[88dvh] w-[calc(100vw-2rem)] max-w-3xl -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-xl border border-border bg-background shadow-2xl outline-none">
           <div className="flex items-start justify-between gap-4 border-b border-border px-5 py-4">
             <div>
               <Dialog.Title className="text-base font-semibold">
                 Spending
               </Dialog.Title>
-              <Dialog.Description className="mt-0.5 text-[13px] text-muted-foreground">
+              <Dialog.Description className="mt-0.5 text-[0.8125rem] text-muted-foreground">
                 Subscriptions you paid, next to what the same usage would cost
                 at API prices.
               </Dialog.Description>
@@ -74,11 +74,11 @@ function SpendBody() {
 
   if (isLoading || !data || !draft)
     return (
-      <div className="p-5 text-[13px] text-muted-foreground">Loading…</div>
+      <div className="p-5 text-[0.8125rem] text-muted-foreground">Loading…</div>
     );
   if (error)
     return (
-      <div className="p-5 text-[13px] text-destructive">
+      <div className="p-5 text-[0.8125rem] text-destructive">
         Could not load spending.
       </div>
     );
@@ -92,9 +92,9 @@ function SpendBody() {
 
       <section className="mt-5">
         <div className="mb-2 flex items-center justify-between">
-          <h3 className="text-[13px] font-semibold">Subscriptions</h3>
+          <h3 className="text-[0.8125rem] font-semibold">Subscriptions</h3>
           {data.ledger.source === "inferred" && (
-            <span className="text-[11px] text-muted-foreground">
+            <span className="text-[0.6875rem] text-muted-foreground">
               Inferred from your history. Check and fill in amounts.
             </span>
           )}
@@ -113,14 +113,14 @@ function SpendBody() {
                   value={sub.provider}
                   onChange={(e) => update(index, { provider: e.target.value })}
                   aria-label="Provider"
-                  className="h-8 min-w-0 flex-1 rounded-md border border-input bg-background px-2 text-[13px] font-medium"
+                  className="h-8 min-w-0 flex-1 rounded-md border border-input bg-background px-2 text-[0.8125rem] font-medium"
                 />
                 <input
                   value={sub.plan}
                   onChange={(e) => update(index, { plan: e.target.value })}
                   placeholder="Plan"
                   aria-label="Plan"
-                  className="h-8 w-40 rounded-md border border-input bg-background px-2 text-[13px]"
+                  className="h-8 w-40 rounded-md border border-input bg-background px-2 text-[0.8125rem]"
                 />
                 <button
                   type="button"
@@ -131,7 +131,7 @@ function SpendBody() {
                   <Trash2 size={14} />
                 </button>
               </div>
-              <div className="mt-2 flex flex-wrap items-center gap-2 text-[12px] text-muted-foreground">
+              <div className="mt-2 flex flex-wrap items-center gap-2 text-[0.75rem] text-muted-foreground">
                 <label className="flex items-center gap-1">
                   From
                   <input
@@ -189,7 +189,7 @@ function SpendBody() {
                 </label>
               </div>
               {sub.note && (
-                <p className="mt-1.5 text-[11px] text-muted-foreground">
+                <p className="mt-1.5 text-[0.6875rem] text-muted-foreground">
                   {sub.note}
                 </p>
               )}
@@ -228,7 +228,7 @@ function SpendBody() {
           </Button>
         </div>
         {save.error && (
-          <p className="mt-2 text-[12px] text-destructive">
+          <p className="mt-2 text-[0.75rem] text-destructive">
             {String(save.error)}
           </p>
         )}
@@ -265,26 +265,26 @@ function Totals({ report }: { report: SpendReport }) {
   return (
     <div className="grid grid-cols-2 gap-3">
       <div className="rounded-lg border border-border p-3">
-        <div className="text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
+        <div className="text-[0.6875rem] font-medium uppercase tracking-wider text-muted-foreground">
           Paid
         </div>
         <div className="mt-1 text-xl font-semibold tabular-nums">
           {money(report.total_paid)}
         </div>
         {report.months_missing_amounts > 0 && (
-          <div className="mt-0.5 text-[11px] text-muted-foreground">
+          <div className="mt-0.5 text-[0.6875rem] text-muted-foreground">
             {report.months_missing_amounts} months still without an amount
           </div>
         )}
       </div>
       <div className="rounded-lg border border-border p-3">
-        <div className="text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
+        <div className="text-[0.6875rem] font-medium uppercase tracking-wider text-muted-foreground">
           Same usage at API prices
         </div>
         <div className="mt-1 text-xl font-semibold tabular-nums">
           {usd(report.total_api_value_usd)}
         </div>
-        <div className="mt-0.5 text-[11px] text-muted-foreground">
+        <div className="mt-0.5 text-[0.6875rem] text-muted-foreground">
           Value, not money spent. Chats without priced usage count as $0.
         </div>
       </div>
@@ -299,9 +299,9 @@ function MonthTable({ report }: { report: SpendReport }) {
   );
   return (
     <section className="mt-6">
-      <h3 className="mb-2 text-[13px] font-semibold">By month</h3>
+      <h3 className="mb-2 text-[0.8125rem] font-semibold">By month</h3>
       <div className="overflow-x-auto">
-        <table className="w-full text-[12px]">
+        <table className="w-full text-[0.75rem]">
           <thead className="text-left text-muted-foreground">
             <tr className="border-b border-border">
               <th className="py-1.5 pr-3 font-medium">Month</th>
@@ -321,7 +321,7 @@ function MonthTable({ report }: { report: SpendReport }) {
                   {money(month.paid)}
                   {month.unknown_paid.length > 0 && (
                     <div
-                      className="text-[11px] text-muted-foreground"
+                      className="text-[0.6875rem] text-muted-foreground"
                       title="Subscriptions active this month without an amount"
                     >
                       + {month.unknown_paid.join(", ")} ?

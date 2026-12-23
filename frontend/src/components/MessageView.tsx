@@ -70,7 +70,7 @@ export const MessageView = memo(function MessageView({
         <header className="message-header mb-2 flex flex-wrap items-center gap-x-2.5 gap-y-1">
           <span
             className={cn(
-              "text-[11px] font-semibold uppercase tracking-wide",
+              "text-[0.6875rem] font-semibold uppercase tracking-wide",
               isUser
                 ? "text-user"
                 : isError
@@ -88,21 +88,21 @@ export const MessageView = memo(function MessageView({
           </span>
 
           {message.is_sidechain && (
-            <span className="rounded bg-agent/15 px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wider text-agent">
+            <span className="rounded bg-agent/15 px-2 py-0.5 text-[0.6875rem] font-semibold uppercase tracking-wider text-agent">
               Subagent
             </span>
           )}
 
           {message.model && !isUser && (
             <span
-              className="message-model max-w-[14rem] truncate text-[11px] text-foreground/60"
+              className="message-model max-w-[14rem] truncate text-[0.6875rem] text-foreground/60"
               title={message.model}
             >
               {message.model}
             </span>
           )}
 
-          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[11px] tabular-nums text-muted-foreground">
+          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[0.6875rem] tabular-nums text-muted-foreground">
             {message.started_at && (
               <time title={message.started_at}>
                 {formatTime(message.started_at)}

@@ -28,14 +28,14 @@ export function ResizableHandle({
     <Separator
       data-slot="resizable-handle"
       className={cn(
-        "resize-handle relative z-10 flex w-[5px] shrink-0 items-center justify-center bg-border/60",
+        "resize-handle relative z-10 flex w-[0.3125rem] shrink-0 items-center justify-center bg-border/60",
         "transition-colors hover:bg-ring/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
         className,
       )}
       {...props}
     >
       {withHandle && (
-        <span className="grid h-8 w-[11px] place-items-center rounded-full border border-border bg-background text-muted-foreground">
+        <span className="grid h-8 w-[0.6875rem] place-items-center rounded-full border border-border bg-background text-muted-foreground">
           <GripVertical size={11} />
         </span>
       )}

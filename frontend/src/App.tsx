@@ -172,7 +172,7 @@ function AppContent() {
           />
         </Sidebar>
 
-        <ResizablePanel id="reader" minSize={isMobile ? 0 : 340}>
+        <ResizablePanel id="reader" minSize={isMobile ? 0 : "21.25rem"}>
           <SidebarInset>
             <TabBar
               tabs={tabs.tabs}

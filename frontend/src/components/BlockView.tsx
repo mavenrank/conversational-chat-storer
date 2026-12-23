@@ -129,7 +129,7 @@ function ThinkingView({
         {loading ? (
           <Loading />
         ) : text ? (
-          <div className="whitespace-pre-wrap text-[13px] leading-[1.75] text-foreground/75">
+          <div className="whitespace-pre-wrap text-[0.8125rem] leading-[1.75] text-foreground/75">
             {text}
           </div>
         ) : (
@@ -219,7 +219,7 @@ function Path({ value, color }: { value: string; color: string }) {
   const file = parts.pop() ?? value;
   const dir = parts.join("/");
   return (
-    <span className="text-[13px]">
+    <span className="text-[0.8125rem]">
       {dir && <span className="text-muted-foreground">{shortenDir(dir)}/</span>}
       <span className={color}>{file}</span>
     </span>
@@ -298,7 +298,7 @@ function describe(
           </Glyph>
         ),
         label: (
-          <span className="text-[13px] text-foreground/80">
+          <span className="text-[0.8125rem] text-foreground/80">
             {truncate(detail.command.replace(/\s+/g, " "), 120)}
           </span>
         ),
@@ -314,7 +314,7 @@ function describe(
         label: (
           <>
             <Verb className="text-search">{name}</Verb>
-            <span className="text-[13px] text-foreground/80">
+            <span className="text-[0.8125rem] text-foreground/80">
               {truncate(detail.query, 90)}
             </span>
           </>
@@ -333,7 +333,7 @@ function describe(
             <span className="mr-2 rounded-sm bg-agent/15 px-1.5 py-[1px] text-xs text-agent">
               {detail.agent_type || "subagent"}
             </span>
-            <span className="text-[13px] text-foreground/80">
+            <span className="text-[0.8125rem] text-foreground/80">
               {detail.description}
             </span>
           </>
@@ -352,7 +352,7 @@ function describe(
           </Glyph>
         ),
         label: (
-          <span className="text-[13px] text-muted-foreground" title={name}>
+          <span className="text-[0.8125rem] text-muted-foreground" title={name}>
             {name.replace(/^mcp__/, "").replaceAll("__", " · ")}
           </span>
         ),
@@ -367,7 +367,7 @@ function Verb({
   children: ReactNode;
   className: string;
 }) {
-  return <span className={cn("mr-2 text-[13px]", className)}>{children}</span>;
+  return <span className={cn("mr-2 text-[0.8125rem]", className)}>{children}</span>;
 }
 
 function Body({
@@ -396,7 +396,7 @@ function Body({
     case "command":
       return (
         <div>
-          <div className="border-b border-border px-4 py-2.5 text-[13px] text-command">
+          <div className="border-b border-border px-4 py-2.5 text-[0.8125rem] text-command">
             <span className="mr-1.5 text-muted-foreground">$</span>
             {detail.command}
           </div>
@@ -457,7 +457,7 @@ function Body({
 function Field({ label, children }: { label: string; children: ReactNode }) {
   return (
     <div>
-      <div className="mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+      <div className="mb-1.5 text-[0.6875rem] font-semibold uppercase tracking-wider text-muted-foreground">
         {label}
       </div>
       {children}
@@ -473,7 +473,7 @@ function Code({ text }: { text: string }) {
   }
   return (
     <div className="group/code relative">
-      <pre className="max-h-[30rem] overflow-auto whitespace-pre px-4 py-3 text-[12.5px] leading-[1.7] text-foreground/75">
+      <pre className="max-h-[30rem] overflow-auto whitespace-pre px-4 py-3 text-[0.7812rem] leading-[1.7] text-foreground/75">
         {text}
       </pre>
       <CopyButton

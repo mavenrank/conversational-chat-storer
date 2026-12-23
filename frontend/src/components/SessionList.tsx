@@ -134,7 +134,7 @@ export function SessionList({
     <div className="flex h-full min-w-0 flex-col">
       <SidebarHeader className="gap-2.5">
         <div className="flex items-center justify-between">
-          <h2 className="text-[13px] font-semibold">History</h2>
+          <h2 className="text-[0.8125rem] font-semibold">History</h2>
           <span className="text-xs tabular-nums text-muted-foreground">
             {loading
               ? "Loading…"
@@ -158,7 +158,7 @@ export function SessionList({
             onChange={(event) => onFilterChange(event.target.value)}
             placeholder="Search chats"
             aria-label="Search chats"
-            className="min-w-0 flex-1 bg-transparent text-[13px] placeholder:text-muted-foreground focus:outline-none"
+            className="min-w-0 flex-1 bg-transparent text-[0.8125rem] placeholder:text-muted-foreground focus:outline-none"
           />
           {filter && (
             <button
@@ -171,7 +171,7 @@ export function SessionList({
             </button>
           )}
         </div>
-        <div className="flex min-h-5 items-center justify-between gap-2 text-[11px] text-muted-foreground">
+        <div className="flex min-h-5 items-center justify-between gap-2 text-[0.6875rem] text-muted-foreground">
           {runningCount > 0 ? (
             <span
               className="inline-flex items-center gap-1.5 font-medium text-add"
@@ -352,7 +352,7 @@ function SourceFilter({
             aria-pressed={selected}
             title={`${source.display_name}: ${source.session_count} chats on this machine`}
             className={cn(
-              "inline-flex h-7 min-w-0 items-center gap-1 rounded-md px-1.5 text-[11px] tabular-nums text-muted-foreground transition-colors hover:bg-accent hover:text-foreground",
+              "inline-flex h-7 min-w-0 items-center gap-1 rounded-md px-1.5 text-[0.6875rem] tabular-nums text-muted-foreground transition-colors hover:bg-accent hover:text-foreground",
               selected && "bg-accent text-foreground",
               value.length > 0 && !selected && "opacity-50",
             )}
@@ -369,7 +369,7 @@ function SourceFilter({
             aria-label="All sources"
             title="All sources and pins"
             className={cn(
-              "inline-flex h-7 items-center gap-0.5 rounded-md px-1.5 text-[11px] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground data-[state=open]:bg-accent",
+              "inline-flex h-7 items-center gap-0.5 rounded-md px-1.5 text-[0.6875rem] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground data-[state=open]:bg-accent",
               hiddenSelected > 0 && "text-foreground",
             )}
           >
@@ -389,7 +389,7 @@ function SourceFilter({
               >
                 <SourceIcon source={source.id} className="h-3.5 w-3.5" />
                 <span className="flex-1">{source.display_name}</span>
-                <span className="text-[11px] tabular-nums text-muted-foreground">
+                <span className="text-[0.6875rem] tabular-nums text-muted-foreground">
                   {source.session_count}
                 </span>
               </DropdownMenuCheckboxItem>
@@ -456,7 +456,7 @@ function DeviceFilter({
               : "Every machine is online"
           }
           className={cn(
-            "inline-flex h-7 max-w-[45%] shrink-0 items-center gap-1 rounded-md px-1.5 text-[11px] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground data-[state=open]:bg-accent",
+            "inline-flex h-7 max-w-[45%] shrink-0 items-center gap-1 rounded-md px-1.5 text-[0.6875rem] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground data-[state=open]:bg-accent",
             value && "text-foreground",
           )}
         >
@@ -483,7 +483,7 @@ function DeviceFilter({
                   <span className="text-muted-foreground"> · this PC</span>
                 )}
               </span>
-              <span className="text-[11px] tabular-nums text-muted-foreground">
+              <span className="text-[0.6875rem] tabular-nums text-muted-foreground">
                 {d.online ? d.session_count : "offline"}
               </span>
             </DropdownMenuRadioItem>
@@ -521,7 +521,7 @@ const SessionRow = memo(function SessionRow({
   return (
     <SidebarMenuItem className="[contain-intrinsic-size:auto_52px] [content-visibility:auto]">
       {header && (
-        <div className="px-2 pb-1 pt-3 text-[10.5px] font-semibold uppercase tracking-wider text-muted-foreground/70 first:pt-1">
+        <div className="px-2 pb-1 pt-3 text-[0.6562rem] font-semibold uppercase tracking-wider text-muted-foreground/70 first:pt-1">
           {header}
         </div>
       )}
@@ -551,18 +551,18 @@ const SessionRow = memo(function SessionRow({
           >
             <div className="flex min-w-0 items-center gap-2">
               <SourceIcon source={session.source} className="h-3.5 w-3.5" />
-              <span className="min-w-0 flex-1 truncate text-[13px] font-medium leading-5 text-foreground">
+              <span className="min-w-0 flex-1 truncate text-[0.8125rem] font-medium leading-5 text-foreground">
                 {session.title || "Untitled chat"}
               </span>
               {session.run_status === "running" ? (
                 <RunStatus session={session} compact />
               ) : (
-                <span className="shrink-0 text-[11px] tabular-nums text-muted-foreground">
+                <span className="shrink-0 text-[0.6875rem] tabular-nums text-muted-foreground">
                   {formatShortRelative(stamp)}
                 </span>
               )}
             </div>
-            <div className="mt-0.5 flex min-w-0 items-center gap-1.5 pl-[22px] text-[11px] leading-4 text-muted-foreground">
+            <div className="mt-0.5 flex min-w-0 items-center gap-1.5 pl-[1.375rem] text-[0.6875rem] leading-4 text-muted-foreground">
               {session.is_subagent && (
                 <span className="shrink-0 font-medium text-foreground/80">
                   Agent
@@ -646,7 +646,7 @@ const SessionRow = memo(function SessionRow({
 
 function Empty({ children }: { children: ReactNode }) {
   return (
-    <div className="p-4 text-[13px] text-muted-foreground">{children}</div>
+    <div className="p-4 text-[0.8125rem] text-muted-foreground">{children}</div>
   );
 }
 
@@ -662,7 +662,7 @@ function ListSkeleton() {
               style={{ width: `${55 + ((index * 17) % 35)}%` }}
             />
           </div>
-          <div className="ml-[22px] h-2.5 w-1/3 animate-pulse rounded bg-muted/70" />
+          <div className="ml-[1.375rem] h-2.5 w-1/3 animate-pulse rounded bg-muted/70" />
         </div>
       ))}
     </div>

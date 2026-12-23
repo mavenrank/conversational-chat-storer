@@ -15,7 +15,7 @@ import { useMediaQuery } from "@/hooks/useMediaQuery";
 import { cn } from "@/lib/utils";
 import { Button } from "./button";
 import { ResizableHandle, ResizablePanel } from "./resizable";
-import { scaledPx } from "@/lib/uiScale";
+import { rootFontPx, scaledPx } from "@/lib/uiScale";
 
 type SidebarContextValue = {
   open: boolean;
@@ -87,9 +87,13 @@ export function SidebarProvider({ children }: { children: ReactNode }) {
 export function Sidebar({ children }: { children: ReactNode }) {
   const { open, isMobile, openMobile, setOpenMobile } = useSidebar();
   const panel = useRef<PanelImperativeHandle>(null);
+  // Widths are kept in rem so they follow the UI scale. Older versions saved
+  // layout pixels, which at the 1.3 zoom were 1/16 rem each.
   const [initialWidth] = useState(() => {
-    const saved = Number(localStorage.getItem("ccsweb.sidebar.width"));
-    return saved >= 230 && saved <= 440 ? saved : 288;
+    const saved =
+      Number(localStorage.getItem("ccsweb.sidebar.rem")) ||
+      Number(localStorage.getItem("ccsweb.sidebar.width")) / 16;
+    return `${saved >= 14.375 && saved <= 27.5 ? saved : 18}rem`;
   });
 
   if (isMobile) {
@@ -107,7 +111,7 @@ export function Sidebar({ children }: { children: ReactNode }) {
                 )
                 ?.focus();
             }}
-            className="fixed inset-y-0 left-0 z-50 flex w-[min(330px,calc(100vw/1.3-40px))] flex-col border-r border-border bg-sidebar shadow-xl outline-none"
+            className="fixed inset-y-0 left-0 z-50 flex w-[min(20.625rem,calc(100vw-2.5rem))] flex-col border-r border-border bg-sidebar shadow-xl outline-none"
           >
             <div className="flex h-12 shrink-0 items-center justify-between border-b border-border px-3">
               <Dialog.Title className="text-sm font-semibold">
@@ -138,15 +142,13 @@ export function Sidebar({ children }: { children: ReactNode }) {
         id="history-sidebar"
         panelRef={panel}
         defaultSize={initialWidth}
-        minSize={230}
+        minSize="14.375rem"
         maxSize="40%"
         groupResizeBehavior="preserve-pixel-size"
         onResize={(size, _id, previous) => {
-          if (previous && size.inPixels >= 230)
-            localStorage.setItem(
-              "ccsweb.sidebar.width",
-              String(Math.round(size.inPixels)),
-            );
+          const rem = size.inPixels / rootFontPx();
+          if (previous && rem >= 14.375)
+            localStorage.setItem("ccsweb.sidebar.rem", rem.toFixed(3));
         }}
       >
         <aside

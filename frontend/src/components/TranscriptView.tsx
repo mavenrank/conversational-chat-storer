@@ -54,7 +54,7 @@ export function TranscriptView({
           <p className="text-sm font-medium text-foreground">
             Choose a chat from history
           </p>
-          <p className="mt-2 text-[13px] leading-relaxed">
+          <p className="mt-2 text-[0.8125rem] leading-relaxed">
             Click to preview. Double-click to keep it open in a tab.
           </p>
         </div>
@@ -70,7 +70,7 @@ export function TranscriptView({
             <p className="text-sm font-medium text-foreground">
               This chat is no longer in your history
             </p>
-            <p className="mt-1.5 text-[13px] leading-relaxed">
+            <p className="mt-1.5 text-[0.8125rem] leading-relaxed">
               Its source tool removed or moved the transcript since this tab was
               opened.
             </p>
@@ -118,7 +118,7 @@ export function TranscriptView({
     >
       <header className="transcript-header max-h-[50%] shrink-0 overflow-y-auto border-b border-border bg-background px-4 py-3">
         <div className="flex items-start gap-3">
-          <h1 className="min-w-0 flex-1 break-words text-[16px] font-semibold leading-snug tracking-tight">
+          <h1 className="min-w-0 flex-1 break-words text-[1rem] font-semibold leading-snug tracking-tight">
             {data.title}
           </h1>
           {!compact && (
@@ -242,21 +242,21 @@ export function TranscriptView({
             </Tooltip>
           ) : estimate?.no_usage ? (
             <span
-              className="text-[11px]"
+              className="text-[0.6875rem]"
               title="The tool recorded no token usage for this chat"
             >
               No usage recorded
             </span>
           ) : estimate?.complete && estimate.included_models.length > 0 ? (
             <span
-              className="text-[11px]"
+              className="text-[0.6875rem]"
               title={`${estimate.included_models.join(", ")} is included in plans and not sold on the API`}
             >
               Included in plan
             </span>
           ) : (
             <span
-              className="text-[11px]"
+              className="text-[0.6875rem]"
               title={
                 estimate
                   ? `No rate yet for ${estimate.unpriced_models.join(", ") || "this model"}`
@@ -274,7 +274,7 @@ export function TranscriptView({
         </div>
         {data.updated_at && (
           <p
-            className="mt-2 text-[11px] leading-relaxed text-muted-foreground"
+            className="mt-2 text-[0.6875rem] leading-relaxed text-muted-foreground"
             title="Last activity"
           >
             Last active {formatDateTime(data.updated_at)}
@@ -284,7 +284,7 @@ export function TranscriptView({
           <summary className="inline-flex cursor-pointer list-none items-center gap-1 rounded py-0.5 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
             Chat details <ChevronRight size={12} className="details-chevron" />
           </summary>
-          <div className="space-y-1.5 pb-1 pt-2 text-[11px] leading-relaxed">
+          <div className="space-y-1.5 pb-1 pt-2 text-[0.6875rem] leading-relaxed">
             {data.created_at && (
               <p>Created {formatDateTime(data.created_at)}</p>
             )}
@@ -326,7 +326,7 @@ export function TranscriptView({
       </header>
       <div className="transcript-messages min-h-0 min-w-0 flex-1 overflow-y-auto overflow-x-hidden">
         {/* A readable measure: very wide panes made long replies hard to scan. */}
-        <div className="mx-auto w-full max-w-[960px] pb-10">
+        <div className="mx-auto w-full max-w-[60rem] pb-10">
           {data.messages.map((message, index) => (
             <MessageView
               key={message.id || index}
@@ -412,7 +412,7 @@ function Notice({
   return (
     <div
       className={cn(
-        "flex h-full items-center justify-center p-5 text-[13px]",
+        "flex h-full items-center justify-center p-5 text-[0.8125rem]",
         tone === "error" ? "text-destructive" : "text-muted-foreground",
       )}
     >

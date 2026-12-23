@@ -40,7 +40,7 @@ function parse(text: string): ReactNode[] {
           className="overflow-x-auto rounded-md border border-border bg-background/70 p-3.5 font-sans text-xs leading-[1.7] text-foreground/75"
         >
           {language && (
-            <div className="mb-1.5 text-[11px] uppercase tracking-wider text-muted-foreground">
+            <div className="mb-1.5 text-[0.6875rem] uppercase tracking-wider text-muted-foreground">
               {language}
             </div>
           )}
@@ -132,8 +132,8 @@ function parse(text: string): ReactNode[] {
           key={key++}
           className={
             level <= 2
-              ? "mt-2 text-[15px] font-semibold text-foreground"
-              : "mt-1.5 text-[15px] font-semibold text-foreground/75"
+              ? "mt-2 text-[0.9375rem] font-semibold text-foreground"
+              : "mt-1.5 text-[0.9375rem] font-semibold text-foreground/75"
           }
         >
           {inline(heading[2])}
