@@ -115,3 +115,19 @@ def test_delta_endpoints_answer_only_this_machine(monkeypatch):
     monkeypatch.setattr(app_module, "allowed_clients", lambda: {"100.1.2.3"})
     remote = TestClient(app, client=("100.1.2.3", 50000))
     assert remote.get("/api/delta").status_code == 403
+
+
+def test_the_built_app_answers_chat_links(tmp_path, monkeypatch):
+    from ccsweb.api import app as app_module
+
+    (tmp_path / "assets").mkdir()
+    (tmp_path / "index.html").write_text("<html>app</html>", encoding="utf-8")
+    (tmp_path / "assets" / "a.js").write_text("x", encoding="utf-8")
+    monkeypatch.setenv("CCSWEB_UI_DIR", str(tmp_path))
+    client = TestClient(app_module.create_app(), client=("127.0.0.1", 50000))
+    page = client.get("/chat/%40friday-mba%2Fcodex%3Ab")
+    assert page.status_code == 200 and "app" in page.text
+    asset = client.get("/assets/a.js")
+    assert asset.text == "x" and "immutable" in asset.headers["cache-control"]
+    assert client.get("/api/nope").status_code == 404
+    assert client.get("/../secrets.txt").text == "<html>app</html>"

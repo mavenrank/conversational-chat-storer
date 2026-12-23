@@ -1,6 +1,6 @@
 import { X } from "lucide-react";
 import { cn } from "@/lib/utils";
-import type { Tab } from "@/hooks/useTabs";
+import type { Tab } from "@/lib/tabs";
 import { SourceIcon } from "./SourceIcon";
 import type { SourceId } from "@/lib/types";
 

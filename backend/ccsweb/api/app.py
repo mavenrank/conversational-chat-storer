@@ -10,7 +10,7 @@ from pathlib import Path
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
 
 from ccsweb.api.routes import router, start_background, stop_background
 from ccsweb.config import access_token, allowed_clients, get_settings
@@ -80,7 +80,44 @@ def create_app() -> FastAPI:
     def health() -> dict[str, str]:
         return {"status": "ok", "version": _version()}
 
+    _serve_web_app(app, ui_dir())
     return app
+
+
+def ui_dir() -> Path:
+    """The built web app (``bun run build``); ``CCSWEB_UI_DIR`` overrides."""
+    import os
+
+    raw = os.environ.get("CCSWEB_UI_DIR")
+    return Path(raw) if raw else Path(__file__).resolve().parents[3] / "frontend" / "dist"
+
+
+def _serve_web_app(app: FastAPI, root: Path) -> None:
+    """Serve the built app, so links like ``/chat/<id>`` work without the dev server.
+
+    Files are served as they are; any other path that is not the API gets
+    ``index.html`` and the app's router takes over.
+    """
+    root = root.resolve()
+
+    @app.get("/{path:path}", include_in_schema=False)
+    def web_app(path: str):
+        if path.startswith("api/") or path == "api":
+            return JSONResponse({"detail": "Not Found"}, status_code=404)
+        index = root / "index.html"
+        if not index.is_file():
+            return JSONResponse(
+                {"detail": "The web app is not built; run `bun run build` in frontend."},
+                status_code=404,
+            )
+        target = (root / path).resolve()
+        if path and target.is_file() and target.is_relative_to(root):
+            # Fingerprinted assets never change; the page itself always revalidates.
+            cache = (
+                "public, max-age=31536000, immutable" if path.startswith("assets/") else "no-cache"
+            )
+            return FileResponse(target, headers={"Cache-Control": cache})
+        return FileResponse(index, headers={"Cache-Control": "no-cache"})
 
 
 app = create_app()

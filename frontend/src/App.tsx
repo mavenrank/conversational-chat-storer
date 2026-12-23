@@ -1,14 +1,15 @@
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
+import { Outlet, useNavigate, useParams } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { queries } from "@/lib/queries";
 import { useLiveIndex } from "@/lib/live";
-import { useTabs } from "@/hooks/useTabs";
+import { useTabs } from "@/lib/tabs";
+import { usePrefs } from "@/lib/prefs";
+import { useOpenChat } from "@/lib/navigation";
 import { useStableSessionOrder } from "@/hooks/useStableSessionOrder";
 import { TopNav } from "@/components/TopNav";
 import { TabBar } from "@/components/TabBar";
 import { SessionList } from "@/components/SessionList";
-import { SplitPane } from "@/components/SplitPane";
-import { TranscriptView } from "@/components/TranscriptView";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import {
   Sidebar,
@@ -18,37 +19,30 @@ import {
 } from "@/components/ui/sidebar";
 import { ResizablePanel, ResizablePanelGroup } from "@/components/ui/resizable";
 
-export default function App() {
+/** The layout every page shares: top bar, history sidebar, tabs, the page. */
+export function Shell() {
   return (
     <TooltipProvider delayDuration={300}>
       <SidebarProvider>
-        <AppContent />
+        <ShellContent />
       </SidebarProvider>
     </TooltipProvider>
   );
 }
 
-function AppContent() {
+function ShellContent() {
   const { isMobile, setOpenMobile } = useSidebar();
+  const navigate = useNavigate();
+  const openChat = useOpenChat();
+  const { chatId: activeId = null } = useParams({ strict: false }) as {
+    chatId?: string;
+  };
   const [sources, setSources] = useState<string[]>([]);
   const [filter, setFilter] = useState("");
-  const [includeSubagents, setIncludeSubagents] = useState(
-    () => localStorage.getItem("ccsweb.includeAgentRuns") === "true",
-  );
-  const [showApprovalReviews, setShowApprovalReviews] = useState(
-    () => localStorage.getItem("ccsweb.showApprovalReviews") === "true",
-  );
-  const [theme, setTheme] = useState<"dark" | "light">(
-    () => (localStorage.getItem("ccsweb.theme") as "dark" | "light") ?? "dark",
-  );
-  /** Subagent session opened in the right pane, if any. */
-  const [subagent, setSubagent] = useState<{
-    id: string;
-    title: string;
-    isApprovalReview: boolean;
-  } | null>(null);
-
-  const tabs = useTabs();
+  const { theme, includeSubagents, showApprovalReviews, set: setPrefs } =
+    usePrefs();
+  const tabs = useTabs((s) => s.tabs);
+  const { close, pin, retitle } = useTabs.getState();
 
   useEffect(() => {
     const root = document.documentElement;
@@ -65,20 +59,7 @@ function AppContent() {
 
   useEffect(() => {
     document.documentElement.classList.toggle("dark", theme === "dark");
-    localStorage.setItem("ccsweb.theme", theme);
   }, [theme]);
-  useEffect(() => {
-    localStorage.setItem("ccsweb.includeAgentRuns", String(includeSubagents));
-  }, [includeSubagents]);
-  useEffect(() => {
-    localStorage.setItem(
-      "ccsweb.showApprovalReviews",
-      String(showApprovalReviews),
-    );
-  }, [showApprovalReviews]);
-  useEffect(() => {
-    if (!showApprovalReviews && subagent?.isApprovalReview) setSubagent(null);
-  }, [showApprovalReviews, subagent]);
 
   useLiveIndex();
   const { data: sessions, isLoading } = useQuery(
@@ -98,49 +79,61 @@ function AppContent() {
     ]),
   );
 
-  const { retitle } = tabs;
+  // Tabs opened from a link start with the id as their title.
   useEffect(() => {
     if (sessions?.length)
       retitle(new Map(sessions.map((s) => [s.id, s.title || s.id])));
   }, [sessions, retitle]);
 
-  // Switching or closing the parent must not leave a different chat's agent run open.
-  useEffect(() => {
-    setSubagent(null);
-  }, [tabs.activeId]);
+  const goTo = (id: string | null) =>
+    void navigate(
+      id
+        ? {
+            to: "/chat/$chatId",
+            params: { chatId: id },
+            search: (useTabs.getState().tabs.find((t) => t.id === id)?.search ??
+              {}) as { split?: string },
+          }
+        : { to: "/" },
+    );
+  const closeTab = (id: string) => {
+    const next = close(id);
+    if (id === activeId) goTo(next);
+  };
 
-  const { cycle, close, activeId } = tabs;
   useEffect(() => {
     function onKey(event: KeyboardEvent) {
-      if (event.ctrlKey && event.key === "Tab") {
+      const ids = useTabs.getState().tabs.map((t) => t.id);
+      if (event.ctrlKey && event.key === "Tab" && ids.length) {
         event.preventDefault();
-        cycle(event.shiftKey ? -1 : 1);
+        const index = activeId ? ids.indexOf(activeId) : -1;
+        const step = event.shiftKey ? -1 : 1;
+        goTo(ids[(index + step + ids.length) % ids.length]);
       }
       if (event.ctrlKey && event.key.toLowerCase() === "w" && activeId) {
         event.preventDefault();
-        close(activeId);
+        closeTab(activeId);
       }
     }
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [cycle, close, activeId]);
-
-  const openSubagent = useCallback(
-    (id: string, title: string, isApprovalReview = false) => {
-      setSubagent({ id, title, isApprovalReview });
-    },
-    [],
-  );
+  });
 
   return (
     <>
       <TopNav
         theme={theme}
-        onThemeToggle={() => setTheme((t) => (t === "dark" ? "light" : "dark"))}
+        onThemeToggle={() =>
+          setPrefs({ theme: theme === "dark" ? "light" : "dark" })
+        }
         includeSubagents={includeSubagents}
-        onIncludeSubagentsChange={setIncludeSubagents}
+        onIncludeSubagentsChange={(value) =>
+          setPrefs({ includeSubagents: value })
+        }
         showApprovalReviews={showApprovalReviews}
-        onShowApprovalReviewsChange={setShowApprovalReviews}
+        onShowApprovalReviewsChange={(value) =>
+          setPrefs({ showApprovalReviews: value })
+        }
       />
 
       <ResizablePanelGroup
@@ -158,56 +151,34 @@ function AppContent() {
             sessions={history.sessions}
             canSortByLatest={history.canSortByLatest}
             onSortByLatest={history.sortByLatest}
-            activeId={tabs.activeId}
-            openIds={tabs.tabs.map((t) => t.id)}
+            activeId={activeId}
+            openIds={tabs.map((t) => t.id)}
             loading={isLoading}
             includeSubagents={includeSubagents}
-            onIncludeSubagentsChange={setIncludeSubagents}
-            onOpen={(session) => {
-              tabs.open(session);
-              setSubagent(null);
-              if (isMobile) setOpenMobile(false);
+            onIncludeSubagentsChange={(value) =>
+              setPrefs({ includeSubagents: value })
+            }
+            onOpen={(session, event) => {
+              openChat(session, { event });
+              if (isMobile && !event?.ctrlKey && !event?.metaKey)
+                setOpenMobile(false);
             }}
-            onPin={(session) => tabs.open(session, true)}
+            onPin={(session) => openChat(session, { pin: true })}
           />
         </Sidebar>
 
         <ResizablePanel id="reader" minSize={isMobile ? 0 : "21.25rem"}>
           <SidebarInset>
             <TabBar
-              tabs={tabs.tabs}
-              activeId={tabs.activeId}
-              onActivate={tabs.activate}
-              onClose={tabs.close}
-              onPin={tabs.pin}
+              tabs={tabs}
+              activeId={activeId}
+              onActivate={goTo}
+              onClose={closeTab}
+              onPin={pin}
             />
-
-            <SplitPane
-              left={
-                <TranscriptView
-                  sessionId={tabs.activeId}
-                  onOpenSubagent={openSubagent}
-                  showApprovalReviews={showApprovalReviews}
-                  onClose={
-                    tabs.activeId ? () => tabs.close(tabs.activeId!) : undefined
-                  }
-                />
-              }
-              right={
-                subagent ? (
-                  <TranscriptView
-                    sessionId={subagent.id}
-                    onOpenSubagent={openSubagent}
-                    showApprovalReviews={showApprovalReviews}
-                    compact
-                    onClose={() => setSubagent(null)}
-                  />
-                ) : null
-              }
-              rightTitle={subagent?.title}
-              rightIsApprovalReview={subagent?.isApprovalReview}
-              onCloseRight={() => setSubagent(null)}
-            />
+            <div className="relative min-h-0 flex-1">
+              <Outlet />
+            </div>
           </SidebarInset>
         </ResizablePanel>
       </ResizablePanelGroup>

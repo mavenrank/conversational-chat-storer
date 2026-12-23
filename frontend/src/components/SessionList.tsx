@@ -7,6 +7,9 @@ import {
   type ReactNode,
 } from "react";
 import { usePrefetchChat } from "@/lib/prefetch";
+
+/** Modifier keys decide between this tab and a new browser tab. */
+export type OpenEvent = { ctrlKey?: boolean; metaKey?: boolean; button?: number };
 import {
   ArchiveRestore,
   ArrowDownWideNarrow,
@@ -81,7 +84,7 @@ export function SessionList({
   loading: boolean;
   includeSubagents: boolean;
   onIncludeSubagentsChange: (value: boolean) => void;
-  onOpen: (session: SessionSummary) => void;
+  onOpen: (session: SessionSummary, event?: OpenEvent) => void;
   onPin: (session: SessionSummary) => void;
   canSortByLatest: boolean;
   onSortByLatest: () => void;
@@ -91,7 +94,8 @@ export function SessionList({
   const handlers = useRef({ onOpen, onPin });
   handlers.current = { onOpen, onPin };
   const openRow = useCallback(
-    (session: SessionSummary) => handlers.current.onOpen(session),
+    (session: SessionSummary, event?: OpenEvent) =>
+      handlers.current.onOpen(session, event),
     [],
   );
   const pinRow = useCallback(
@@ -512,7 +516,7 @@ const SessionRow = memo(function SessionRow({
   header: string | null;
   active: boolean;
   isOpen: boolean;
-  onOpen: (session: SessionSummary) => void;
+  onOpen: (session: SessionSummary, event?: OpenEvent) => void;
   onPin: (session: SessionSummary) => void;
 }) {
   const style = SOURCE_STYLE[session.source];
@@ -527,7 +531,10 @@ const SessionRow = memo(function SessionRow({
       )}
           <SidebarMenuButton
             isActive={active}
-            onClick={() => onOpen(session)}
+            onClick={(event) => onOpen(session, event)}
+            onAuxClick={(event) => {
+              if (event.button === 1) onOpen(session, event);
+            }}
             onDoubleClick={() => onPin(session)}
             {...prefetch}
             title={[

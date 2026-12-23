@@ -20,7 +20,7 @@ export function CopyButton({
   const [state, setState] = useState<"ready" | "copying" | "copied" | "error">(
     "ready",
   );
-  const reset = useRef<ReturnType<typeof setTimeout>>();
+  const reset = useRef<ReturnType<typeof setTimeout>>(undefined);
   useEffect(() => () => clearTimeout(reset.current), []);
   const action = title ?? label ?? "Copy";
   const feedback =
