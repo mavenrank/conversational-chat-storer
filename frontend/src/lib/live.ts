@@ -87,6 +87,64 @@ export function mergeEvents(a: IndexEvent | null, b: IndexEvent): IndexEvent {
   return { ...b, changed };
 }
 
+type Wire =
+  | { type: "index"; event: IndexEvent }
+  | { type: "status"; connected: boolean };
+
+/**
+ * One event stream per browser, not per tab. The tab holding the
+ * `ccsweb-live` lock opens the stream and relays every event to the others
+ * over a BroadcastChannel; when that tab closes, the lock passes to another
+ * tab, which opens its own stream (whose first event says "refetch all", so
+ * nothing is missed in between). Browsers without locks or channels fall back
+ * to one stream per tab.
+ */
+function subscribe(onEvent: (event: IndexEvent) => void): () => void {
+  const open = (relay?: BroadcastChannel) => {
+    const source = new EventSource("/api/events");
+    const status = (connected: boolean) => {
+      publish({ connected });
+      relay?.postMessage({ type: "status", connected } satisfies Wire);
+    };
+    source.addEventListener("open", () => status(true));
+    source.addEventListener("error", () => status(false));
+    source.addEventListener("index", (message) => {
+      const event = JSON.parse((message as MessageEvent<string>).data) as IndexEvent;
+      onEvent(event);
+      relay?.postMessage({ type: "index", event } satisfies Wire);
+    });
+    return () => source.close();
+  };
+
+  if (!("locks" in navigator) || typeof BroadcastChannel === "undefined") return open();
+
+  const channel = new BroadcastChannel("ccsweb-live");
+  channel.onmessage = (message: MessageEvent<Wire>) => {
+    if (message.data.type === "index") onEvent(message.data.event);
+    else publish({ connected: message.data.connected });
+  };
+  const stop = new AbortController();
+  let release: () => void = () => {};
+  navigator.locks
+    .request("ccsweb-live", { signal: stop.signal }, () => {
+      const close = open(channel);
+      return new Promise<void>((resolve) => {
+        release = () => {
+          close();
+          resolve();
+        };
+      });
+    })
+    .catch(() => {
+      /* aborted while waiting: another tab is the leader */
+    });
+  return () => {
+    stop.abort();
+    release();
+    channel.close();
+  };
+}
+
 /** Mount once, near the root. */
 export function useLiveIndex() {
   const client = useQueryClient();
@@ -101,13 +159,7 @@ export function useLiveIndex() {
       timer: null as ReturnType<typeof setTimeout> | null,
       last: 0,
     }));
-    const source = new EventSource("/api/events");
-    source.addEventListener("open", () => publish({ connected: true }));
-    source.addEventListener("error", () => publish({ connected: false }));
-    source.addEventListener("index", (message) => {
-      const event = JSON.parse(
-        (message as MessageEvent<string>).data,
-      ) as IndexEvent;
+    const unsubscribe = subscribe((event) => {
       publish({ connected: true, indexing: event.indexing });
       for (const w of windows) {
         w.pending = mergeEvents(w.pending, event);
@@ -124,7 +176,7 @@ export function useLiveIndex() {
       }
     });
     return () => {
-      source.close();
+      unsubscribe();
       for (const w of windows) if (w.timer !== null) clearTimeout(w.timer);
     };
   }, [client]);

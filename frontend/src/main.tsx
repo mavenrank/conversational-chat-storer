@@ -1,6 +1,8 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClient } from "@tanstack/react-query";
+import { PersistQueryClientProvider } from "@tanstack/react-query-persist-client";
+import { CACHE_BUSTER, MAX_AGE_MS, persister, shouldPersist } from "./lib/persist";
 import { RouterProvider } from "@tanstack/react-router";
 import { router } from "./router";
 import { migrateOldTabs } from "./lib/tabs";
@@ -27,6 +29,11 @@ const queryClient = new QueryClient({
       staleTime: Infinity,
       refetchOnWindowFocus: false,
       retry: 1,
+      // Unused chats leave memory after half an hour; listings and open chats
+      // are always in use, so they stay and are saved (see lib/persist.ts).
+      gcTime: 30 * 60 * 1000,
+      // Show what is cached even when the server is unreachable.
+      networkMode: "offlineFirst",
     },
   },
 });
@@ -35,8 +42,16 @@ migrateOldTabs();
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
-    <QueryClientProvider client={queryClient}>
+    <PersistQueryClientProvider
+      client={queryClient}
+      persistOptions={{
+        persister,
+        maxAge: MAX_AGE_MS,
+        buster: CACHE_BUSTER,
+        dehydrateOptions: { shouldDehydrateQuery: shouldPersist },
+      }}
+    >
       <RouterProvider router={router} />
-    </QueryClientProvider>
+    </PersistQueryClientProvider>
   </StrictMode>,
 );
