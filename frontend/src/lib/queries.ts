@@ -3,7 +3,7 @@
  * invalidation in `live.ts`. Nothing here polls: the server pushes changes.
  */
 
-import { infiniteQueryOptions, queryOptions } from "@tanstack/react-query";
+import { infiniteQueryOptions, keepPreviousData, queryOptions } from "@tanstack/react-query";
 import { api, isNotFound } from "./api";
 
 export type SessionFilters = {
@@ -76,6 +76,23 @@ export const queries = {
   sources: () => queryOptions({ queryKey: ["sources"], queryFn: api.sources }),
   devices: () => queryOptions({ queryKey: ["devices"], queryFn: api.devices }),
   stats: () => queryOptions({ queryKey: ["stats"], queryFn: api.stats }),
+  // Pages built from the whole index sit under "insights"; any change revalidates them.
+  timeseries: (params: Parameters<typeof api.timeseries>[0]) =>
+    queryOptions({
+      queryKey: ["insights", "timeseries", params],
+      queryFn: () => api.timeseries(params),
+      placeholderData: keepPreviousData,
+    }),
+  overview: () =>
+    queryOptions({ queryKey: ["insights", "overview"], queryFn: api.overview }),
+  projects: () =>
+    queryOptions({ queryKey: ["insights", "projects"], queryFn: api.projects }),
+  project: (id: string) =>
+    queryOptions({
+      queryKey: ["insights", "project", id],
+      queryFn: () => api.project(id),
+      retry: (count, failure) => !isNotFound(failure) && count < 2,
+    }),
   delta: () => queryOptions({ queryKey: ["delta"], queryFn: api.delta }),
   costs: () =>
     queryOptions({

@@ -16,7 +16,16 @@ import type {
   ChatOutline,
   Family,
   TurnPage,
+  Timeseries,
+  StatsBy,
+  StatsMetric,
+  Overview,
+  ProjectList,
+  ProjectDetail,
 } from "./types";
+
+/** The browser's offset from UTC in minutes, so days end at local midnight. */
+export const tzMinutes = () => -new Date().getTimezoneOffset();
 
 /** Carries the HTTP status so views can tell "gone" apart from "failed". */
 export class ApiError extends Error {
@@ -111,6 +120,27 @@ export const api = {
     get<SearchHit[]>(`/api/search?q=${encodeURIComponent(query)}`),
 
   stats: () => get<Stats>("/api/stats"),
+  timeseries: (params: {
+    by: StatsBy;
+    metric: StatsMetric;
+    days: number;
+    bucket: "day" | "week";
+    project?: string;
+  }) => {
+    const query = new URLSearchParams({
+      by: params.by,
+      metric: params.metric,
+      days: String(params.days),
+      bucket: params.bucket,
+      tz: String(tzMinutes()),
+    });
+    if (params.project) query.set("project", params.project);
+    return get<Timeseries>(`/api/stats/timeseries?${query}`);
+  },
+  overview: () => get<Overview>(`/api/stats/overview?tz=${tzMinutes()}`),
+  projects: () => get<ProjectList>(`/api/projects?tz=${tzMinutes()}`),
+  project: (id: string) =>
+    get<ProjectDetail>(`/api/projects/${encodeURIComponent(id)}?tz=${tzMinutes()}`),
   delta: () => get<DeltaMatches>("/api/delta"),
   costs: () => get<CostStats>("/api/costs"),
   refreshCosts: async () => {

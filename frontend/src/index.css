@@ -585,3 +585,47 @@
     animation: none;
   }
 }
+
+/*
+ * Chart colours (dataviz reference palette, validated for both surfaces with
+ * validate_palette.js). Slots are assigned by the server in a fixed order, so
+ * a series keeps its colour across ranges and filters. Light-mode slots 2–5
+ * sit under 3:1 on white, so every chart also has a table view.
+ */
+:root {
+  --series-1: #257de0;
+  --series-2: #f47230;
+  --series-3: #00b894;
+  --series-4: #f2a600;
+  --series-5: #ee7fac;
+  --series-6: #008a17;
+  --series-7: #6a4ce2;
+  --series-8: #ec4647;
+  --chart-grid: #e7e7e7;
+  --chart-axis: #c2c2c2;
+  /* Sequential blue, near-zero closest to the surface. */
+  --seq-0: hsl(var(--muted));
+  --seq-1: #b6d5f8;
+  --seq-2: #84b9f3;
+  --seq-3: #519ced;
+  --seq-4: #2370cd;
+  --seq-5: #0f4a96;
+}
+.dark {
+  --series-1: #338ced;
+  --series-2: #e76624;
+  --series-3: #00a888;
+  --series-4: #d28e05;
+  --series-5: #e24d8b;
+  --series-6: #0aac23;
+  --series-7: #9887ef;
+  --series-8: #eb6263;
+  --chart-grid: #303030;
+  --chart-axis: #474747;
+  --seq-0: hsl(var(--muted));
+  --seq-1: #0e3d7e;
+  --seq-2: #1757ac;
+  --seq-3: #2370cd;
+  --seq-4: #338ced;
+  --seq-5: #84b9f3;
+}

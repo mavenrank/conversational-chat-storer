@@ -31,6 +31,8 @@ export function shouldPersist(query: Query): boolean {
   if (query.state.status !== "success") return false;
   const [head, id, part] = query.queryKey as [string, string?, string?];
   if (LISTINGS.has(head)) return true;
+  // The overview and the projects table paint from disk too; they are small.
+  if (head === "insights") return id === "overview" || id === "projects";
   if (head !== "session" || !id || !part) return false;
   if (!useTabs.getState().recent.slice(0, KEEP_MOUNTED).includes(id)) return false;
   // Only the newest page: a chat read far back can hold megabytes of turns,

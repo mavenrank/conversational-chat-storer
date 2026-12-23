@@ -12,6 +12,8 @@ import {
 import { Shell } from "./App";
 import { HomePage } from "./pages/HomePage";
 import { ChatPage } from "./pages/ChatPage";
+import { StatsPage, validateStatsSearch } from "./pages/StatsPage";
+import { ProjectPage, ProjectsPage } from "./pages/ProjectsPage";
 import type { ChatSearch } from "./lib/navigation";
 
 const rootRoute = createRootRoute({ component: Shell });
@@ -35,8 +37,27 @@ export const chatRoute = createRoute({
   component: ChatPage,
 });
 
+const statsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/stats",
+  validateSearch: validateStatsSearch,
+  component: StatsPage,
+});
+
+const projectsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/projects",
+  component: ProjectsPage,
+});
+
+const projectRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/projects/$projectId",
+  component: ProjectPage,
+});
+
 export const router = createRouter({
-  routeTree: rootRoute.addChildren([homeRoute, chatRoute]),
+  routeTree: rootRoute.addChildren([homeRoute, chatRoute, statsRoute, projectsRoute, projectRoute]),
   defaultPreload: "intent",
 });
 

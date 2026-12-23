@@ -398,3 +398,91 @@ export interface Family {
   current: string;
   nodes: FamilyNode[];
 }
+
+// --- Statistics, overview and projects (ccsweb/stats.py) -------------------
+
+export type StatsBy = "none" | "source" | "model" | "device" | "client" | "project";
+export type StatsMetric = "chats" | "prompts" | "output" | "cost";
+
+export interface Series {
+  key: string;
+  label: string;
+  /** Palette slot 0–7, fixed by all-time totals so a series keeps its colour. */
+  slot: number;
+  values: number[];
+  total: number;
+  /** For the folded "Other" series: the groups inside it. */
+  members?: string[];
+}
+
+export interface Timeseries {
+  bucket: "day" | "week";
+  by: StatsBy;
+  metric: StatsMetric;
+  days: number;
+  project: string | null;
+  /** Start date of each bucket, `YYYY-MM-DD`, oldest first. */
+  buckets: string[];
+  series: Series[];
+  total: number;
+}
+
+export interface DayTotals {
+  date: string;
+  chats: number;
+  prompts: number;
+  output_tokens: number;
+  cost_usd: number;
+  agents: number;
+}
+
+export interface Overview {
+  generated: string;
+  today: DayTotals & { active_chats: number };
+  week_avg: Omit<DayTotals, "date">;
+  /** Whole weeks, Monday first, ending today. */
+  days: DayTotals[];
+  busiest_projects: {
+    id: string;
+    name: string;
+    delta: boolean;
+    chats_7d: number;
+    prompts_7d: number;
+    last_at: string | null;
+  }[];
+}
+
+export interface ProjectRow {
+  id: string;
+  name: string;
+  /** Known to Delta; otherwise grouped by the folder's name. */
+  delta: boolean;
+  status: string | null;
+  url: string | null;
+  chats: number;
+  automated: number;
+  prompts: number;
+  chats_7d: number;
+  prompts_7d: number;
+  output_tokens_30d: number;
+  cost_30d: number;
+  last_at: string | null;
+  running: number;
+  waiting: number;
+  machines: string[];
+  sources: Record<string, number>;
+  branch: string | null;
+  dirty: number;
+  ahead: number;
+}
+
+export interface ProjectList {
+  delta: boolean;
+  origin: string | null;
+  projects: ProjectRow[];
+}
+
+export interface ProjectDetail {
+  project: ProjectRow;
+  chats: SessionSummary[];
+}

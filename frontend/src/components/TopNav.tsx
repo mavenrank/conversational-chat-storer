@@ -7,6 +7,7 @@ import {
   X,
 } from "lucide-react";
 import * as Dialog from "@radix-ui/react-dialog";
+import { Link } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { queries } from "@/lib/queries";
 import { useLiveStatus } from "@/lib/live";
@@ -17,6 +18,12 @@ import { Button } from "./ui/button";
 import { SidebarTrigger } from "./ui/sidebar";
 import { SpendDialog } from "./SpendDialog";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
+
+const PAGES = [
+  { to: "/", label: "Overview" },
+  { to: "/projects", label: "Projects" },
+  { to: "/stats", label: "Statistics" },
+] as const;
 
 type NavProps = {
   theme: "dark" | "light";
@@ -47,6 +54,19 @@ export function TopNav(props: NavProps) {
           CCS
         </span>
       </div>
+      <nav className="ml-2 hidden items-center gap-0.5 md:flex" aria-label="Pages">
+        {PAGES.map((page) => (
+          <Link
+            key={page.to}
+            to={page.to}
+            activeOptions={{ exact: page.to === "/" }}
+            className="rounded-md px-2 py-1 text-[0.8125rem] text-muted-foreground hover:bg-accent hover:text-foreground"
+            activeProps={{ className: "bg-accent text-foreground" }}
+          >
+            {page.label}
+          </Link>
+        ))}
+      </nav>
       <div className="ml-auto flex min-w-0 items-center gap-1 sm:gap-2">
         <LiveStatus />
         {stats && (

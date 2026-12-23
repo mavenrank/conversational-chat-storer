@@ -9,6 +9,10 @@ Endpoints:
 ``GET  /api/sessions/{id}/markdown``      export
 ``GET  /api/search``                      full-text across transcripts
 ``GET  /api/stats``                       totals for the dashboard
+``GET  /api/stats/timeseries``            values per day or week, split by one dimension
+``GET  /api/stats/overview``              today, 26 weeks of days, busiest projects
+``GET  /api/projects``                    one row per project (Delta's, else the folder)
+``GET  /api/projects/{id}``               one project and its chats
 """
 
 from __future__ import annotations
@@ -28,7 +32,7 @@ from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import PlainTextResponse, Response, StreamingResponse
 from pydantic import BaseModel, TypeAdapter
 
-from ccsweb import activity, delta, tail
+from ccsweb import activity, delta, stats, tail
 from ccsweb.archive import ArchiveWorker
 from ccsweb.config import device_name, get_settings
 from ccsweb.export.markdown import session_to_markdown
@@ -573,7 +577,7 @@ def search(
 
 
 @router.get("/stats", response_model=StatsOut)
-def stats(request: Request) -> Response:
+def get_stats(request: Request) -> Response:
     return _versioned(request, ("stats",), lambda: _stats().model_dump_json().encode())
 
 
@@ -613,6 +617,110 @@ def _stats() -> StatsOut:
         by_source=by_source,
         by_model=dict(sorted(by_model.items(), key=lambda kv: -kv[1])[:20]),
     )
+
+
+def _stat_rows() -> stats.Rows:
+    return stats.Rows(
+        chats=activity.annotate(_registry.list_sessions(), _t3.snapshot()),
+        billable=_registry.list_sessions(include_subagents=True, include_approval_reviews=True),
+        link=_delta,
+        local=device_name(),
+        cost_of=stats.cost_from(_costs.session),
+    )
+
+
+_TZ = Query(default=0, ge=-840, le=840, description="the browser's UTC offset in minutes")
+
+
+@router.get("/stats/timeseries")
+def stats_timeseries(
+    request: Request,
+    bucket: stats.Bucket = Query(default="day"),
+    by: stats.By = Query(default="none"),
+    metric: stats.Metric = Query(default="chats"),
+    days: int = Query(default=30, ge=1, le=730),
+    project: str | None = Query(default=None),
+    tz: int = _TZ,
+) -> Response:
+    """Chats, prompts, output tokens or cost over time; see ccsweb/stats.py."""
+    if by == "project" or project:
+        _local_only(request)  # project names come from Delta, which stays local
+    key = ("timeseries", bucket, by, metric, days, project, tz, datetime.now(UTC).date())
+    return _versioned(
+        request,
+        key,
+        lambda: json.dumps(
+            stats.timeseries(
+                _stat_rows(),
+                bucket=bucket,
+                by=by,
+                metric=metric,
+                days=days,
+                project=project,
+                tz_minutes=tz,
+            )
+        ).encode(),
+    )
+
+
+@router.get("/stats/overview")
+def stats_overview(request: Request, tz: int = _TZ) -> Response:
+    _local_only(request)
+
+    def build() -> bytes:
+        body = stats.overview(_stat_rows(), tz_minutes=tz)
+        body["generated"] = datetime.now(UTC).isoformat()
+        return json.dumps(body).encode()
+
+    return _versioned(request, ("overview", tz, datetime.now(UTC).date()), build)
+
+
+@router.get("/projects")
+def list_projects(request: Request, tz: int = _TZ) -> Response:
+    _local_only(request)
+
+    def build() -> bytes:
+        rows = stats.projects(_stat_rows(), tz_minutes=tz, delta_projects=_delta.projects())
+        return json.dumps(
+            {"delta": _delta.available, "origin": _delta.origin, "projects": rows}
+        ).encode()
+
+    return _versioned(request, ("projects", tz, datetime.now(UTC).date()), build)
+
+
+@router.get("/projects/{project_id:path}")
+def get_project(
+    request: Request,
+    project_id: str,
+    tz: int = _TZ,
+    limit: int = Query(default=400, ge=1, le=5000),
+) -> Response:
+    """One project's totals and its chats, newest first."""
+    _local_only(request)
+
+    def build() -> bytes:
+        rows = _stat_rows()
+        found = next(
+            (
+                p
+                for p in stats.projects(rows, tz_minutes=tz, delta_projects=_delta.projects())
+                if p["id"] == project_id
+            ),
+            None,
+        )
+        if found is None:
+            raise HTTPException(status_code=404, detail="no chats in this project")
+        chats = [
+            s
+            for s in rows.chats
+            if (p := stats.project_of(rows.link, s)) is not None and p.id == project_id
+        ][:limit]
+        return b'{"project":%s,"chats":%s}' % (
+            json.dumps(found).encode(),
+            _SUMMARIES.dump_json(chats),
+        )
+
+    return _versioned(request, ("project", project_id, tz, limit, datetime.now(UTC).date()), build)
 
 
 # --------------------------------------------------------------------------- #

@@ -21,6 +21,7 @@ const LISTINGS = [
   "costs",
   "spend",
   "archive",
+  "insights",
 ];
 
 export type IndexEvent = {
