@@ -225,6 +225,27 @@ def activity_by_project(request: Request) -> Response:
     return _versioned(request, ("activity-by-project",), build)
 
 
+@router.get("/activity/by-folder")
+def activity_by_folder(
+    request: Request,
+    machine: str | None = Query(default=None),
+    path: str | None = Query(default=None),
+) -> Response:
+    """Chats per working folder; ``machine`` and ``path`` (a folder prefix) narrow it."""
+    _local_only(request)
+
+    def build() -> bytes:
+        rows = delta.activity_by_folder(_delta, _registry.list_sessions(), get_settings().ui_url)
+        if machine:
+            rows = [r for r in rows if r["machine"] == machine.lower()]
+        if path:
+            prefix = delta.normalise(path)
+            rows = [r for r in rows if r["norm"] == prefix or r["norm"].startswith(prefix + "/")]
+        return json.dumps({"generated": datetime.now(UTC).isoformat(), "folders": rows}).encode()
+
+    return _versioned(request, ("activity-by-folder", machine, path), build)
+
+
 @router.get("/events")
 async def events(request: Request) -> StreamingResponse:
     """Server-sent events: one ``index`` event whenever anything listed changes.

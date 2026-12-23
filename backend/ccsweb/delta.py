@@ -289,3 +289,36 @@ def matches(link: DeltaLink, sessions) -> dict:
         },
         "sessions": by_session,
     }
+
+
+def activity_by_folder(link: DeltaLink, sessions, base_url: str) -> list[dict]:
+    """Chats grouped by machine and exact working folder, newest folder first."""
+    folders: dict[tuple[str, str], dict] = {}
+    for summary in sessions:  # newest first
+        if not summary.cwd:
+            continue
+        machine = machine_name(summary.device, link.local_machine or "fjora")
+        key = (machine, normalise(summary.cwd))
+        entry = folders.get(key)
+        updated = summary.updated_at.isoformat() if summary.updated_at else None
+        if entry is None:
+            entry = folders[key] = {
+                "machine": machine,
+                "cwd": summary.cwd,
+                "norm": key[1],
+                "chat_count": 0,
+                "automated_count": 0,
+                "last_chat_at": updated,
+                "last_chat": {
+                    "id": summary.id,
+                    "title": summary.title,
+                    "url": chat_url(base_url, summary.id),
+                },
+                "sources": {},
+                "clients": {},
+            }
+        entry["chat_count"] += 1
+        entry["automated_count"] += int(summary.is_automated)
+        for field, value in (("sources", summary.source), ("clients", summary.client or "unknown")):
+            entry[field][value] = entry[field].get(value, 0) + 1
+    return list(folders.values())

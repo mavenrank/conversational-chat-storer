@@ -12,6 +12,7 @@ import { usePrefetchChat } from "@/lib/prefetch";
 export type OpenEvent = { ctrlKey?: boolean; metaKey?: boolean; button?: number };
 import {
   ArchiveRestore,
+  FolderGit2,
   ArrowDownWideNarrow,
   Bot,
   ChevronDown,
@@ -26,7 +27,7 @@ import {
 } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 import { queries } from "@/lib/queries";
-import type { DeviceStatus, SessionSummary } from "@/lib/types";
+import type { DeltaMatches, DeviceStatus, SessionSummary } from "@/lib/types";
 import {
   dateGroup,
   formatDateTime,
@@ -103,8 +104,11 @@ export function SessionList({
     [],
   );
   const { data: devices } = useQuery(queries.devices());
+  const { data: delta } = useQuery(queries.delta());
   // "" is every machine; the local machine's chats carry device = null.
   const [device, setDevice] = useState("");
+  // "" is every project (Delta's projects, matched by each chat's folder).
+  const [project, setProject] = useState("");
   const [showAutomated, setShowAutomated] = useStoredFlag(
     "ccsweb.showAutomated",
   );
@@ -118,8 +122,12 @@ export function SessionList({
     return sessions.filter((s) => {
       if (!showAutomated && s.is_automated) return false;
       if (device && (s.device ?? localName) !== device) return false;
+      const link = delta?.sessions[s.id];
+      if (project && link?.project !== project) return false;
+      const projectName = link ? (delta?.projects[link.project]?.name ?? "") : "";
       return (
         !needle ||
+        projectName.toLowerCase().includes(needle) ||
         s.title.toLowerCase().includes(needle) ||
         s.cwd.toLowerCase().includes(needle) ||
         (s.device ?? "").toLowerCase().includes(needle) ||
@@ -127,7 +135,7 @@ export function SessionList({
         s.models.some((m) => m.toLowerCase().includes(needle))
       );
     });
-  }, [sessions, filter, device, localName, showAutomated]);
+  }, [sessions, filter, device, localName, showAutomated, project, delta]);
   // Date headings only make sense while rows are in latest-activity order.
   const showGroups = !canSortByLatest && !filter.trim();
   const runningCount = visible.filter(
@@ -155,6 +163,14 @@ export function SessionList({
             />
           )}
         </div>
+        {delta?.available && (
+          <ProjectFilter
+            delta={delta}
+            sessions={sessions}
+            value={project}
+            onChange={setProject}
+          />
+        )}
         <div className="flex h-9 items-center gap-2 rounded-md border border-input bg-background px-2.5 focus-within:border-ring">
           <Search size={14} className="shrink-0 text-muted-foreground" />
           <input
@@ -436,6 +452,63 @@ function SourceFilter({
         </DropdownMenuContent>
       </DropdownMenu>
     </div>
+  );
+}
+
+function ProjectFilter({
+  delta,
+  sessions,
+  value,
+  onChange,
+}: {
+  delta: DeltaMatches;
+  sessions: SessionSummary[];
+  value: string;
+  onChange: (value: string) => void;
+}) {
+  // Only projects that have chats in the current listing, busiest first.
+  const counts = useMemo(() => {
+    const result = new Map<string, number>();
+    for (const s of sessions) {
+      const id = delta.sessions[s.id]?.project;
+      if (id) result.set(id, (result.get(id) ?? 0) + 1);
+    }
+    return [...result].sort((a, b) => b[1] - a[1]);
+  }, [delta, sessions]);
+  const name = (id: string) => delta.projects[id]?.name ?? id;
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <button
+          type="button"
+          title="Projects come from Delta, matched by each chat's folder"
+          className={cn(
+            "-mt-1 inline-flex h-7 max-w-full items-center gap-1.5 self-start rounded-md px-1.5 text-[0.6875rem] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground data-[state=open]:bg-accent",
+            value && "text-foreground",
+          )}
+        >
+          <FolderGit2 size={13} className="shrink-0" />
+          <span className="truncate">{value ? name(value) : "All projects"}</span>
+          <ChevronDown size={12} className="shrink-0" />
+        </button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="start" className="max-h-[24rem] w-64 overflow-y-auto">
+        <DropdownMenuRadioGroup value={value} onValueChange={onChange}>
+          <DropdownMenuRadioItem value="">
+            <span className="flex-1">All projects</span>
+          </DropdownMenuRadioItem>
+          <DropdownMenuSeparator />
+          {counts.map(([id, count]) => (
+            <DropdownMenuRadioItem key={id} value={id}>
+              <span className="flex-1 truncate">{name(id)}</span>
+              <span className="text-[0.6875rem] tabular-nums text-muted-foreground">
+                {count}
+              </span>
+            </DropdownMenuRadioItem>
+          ))}
+        </DropdownMenuRadioGroup>
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }
 

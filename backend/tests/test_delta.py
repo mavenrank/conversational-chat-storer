@@ -131,3 +131,16 @@ def test_the_built_app_answers_chat_links(tmp_path, monkeypatch):
     assert asset.text == "x" and "immutable" in asset.headers["cache-control"]
     assert client.get("/api/nope").status_code == 404
     assert client.get("/../secrets.txt").text == "<html>app</html>"
+
+
+def test_activity_by_folder_groups_chats_per_machine_and_folder(tmp_path, monkeypatch):
+    item = link(tmp_path, monkeypatch)
+    sessions = [
+        chat("claude:a", "C:\\Users\\F\\Repos\\delta"),
+        chat("codex:b", "c:/users/f/repos/delta/", is_automated=True),
+        chat("claude:c", ""),
+    ]
+    rows = delta.activity_by_folder(item, sessions, "http://x")
+    assert len(rows) == 1
+    assert rows[0]["chat_count"] == 2 and rows[0]["automated_count"] == 1
+    assert rows[0]["last_chat"]["url"] == "http://x/chat/claude%3Aa"
