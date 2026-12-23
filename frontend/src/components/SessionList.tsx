@@ -6,6 +6,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
+import { usePrefetchChat } from "@/lib/prefetch";
 import {
   ArchiveRestore,
   ArrowDownWideNarrow,
@@ -516,6 +517,7 @@ const SessionRow = memo(function SessionRow({
 }) {
   const style = SOURCE_STYLE[session.source];
   const stamp = session.updated_at ?? session.created_at;
+  const prefetch = usePrefetchChat(session.id, session.message_count);
   return (
     <SidebarMenuItem className="[contain-intrinsic-size:auto_52px] [content-visibility:auto]">
       {header && (
@@ -527,6 +529,7 @@ const SessionRow = memo(function SessionRow({
             isActive={active}
             onClick={() => onOpen(session)}
             onDoubleClick={() => onPin(session)}
+            {...prefetch}
             title={[
               session.title,
               `${style.label}${session.client ? ` via ${clientLabel(session.client)}` : ""}${session.models.length ? ` · ${session.models.join(", ")}` : ""}`,

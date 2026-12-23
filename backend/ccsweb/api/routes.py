@@ -252,7 +252,9 @@ async def events(request: Request) -> StreamingResponse:
             elif monotonic() - last_sent >= 15:
                 yield ": keep-alive\n\n"
                 last_sent = monotonic()
-            await asyncio.sleep(0.5)
+            # Reading the version is a field access, so checking often costs nothing
+            # and a change reaches the browser within a tenth of a second.
+            await asyncio.sleep(0.1)
 
     return StreamingResponse(
         stream(),

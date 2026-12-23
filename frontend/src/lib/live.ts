@@ -50,8 +50,15 @@ export function useLiveStatus() {
   );
 }
 
-export function applyIndexEvent(client: QueryClient, event: IndexEvent) {
-  for (const key of LISTINGS) client.invalidateQueries({ queryKey: [key] });
+export function applyIndexEvent(
+  client: QueryClient,
+  event: IndexEvent,
+  parts: { listings?: boolean; chats?: boolean } = {},
+) {
+  const { listings = true, chats = true } = parts;
+  if (listings)
+    for (const key of LISTINGS) client.invalidateQueries({ queryKey: [key] });
+  if (!chats) return;
   if (event.changed === null) {
     // Reconnected: anything may have changed while the stream was down.
     client.invalidateQueries({ queryKey: ["session"] });
@@ -62,11 +69,13 @@ export function applyIndexEvent(client: QueryClient, event: IndexEvent) {
 }
 
 /**
- * A chat being written changes every second or so. Events are merged and
- * applied at most this often, so a busy agent costs one refetch per window
- * instead of one per write.
+ * Events are merged before they are applied. Listings revalidate cheaply (a
+ * 304 when nothing they show changed), so they follow quickly. An open chat is
+ * refetched whole, so a busy agent costs one refetch per window instead of one
+ * per write.
  */
-export const BATCH_MS = 1500;
+export const LISTING_BATCH_MS = 300;
+export const CHAT_BATCH_MS = 1500;
 
 /** Merges index events; `null` changes (refetch all) win over any id list. */
 export function mergeEvents(a: IndexEvent | null, b: IndexEvent): IndexEvent {
@@ -82,15 +91,16 @@ export function mergeEvents(a: IndexEvent | null, b: IndexEvent): IndexEvent {
 export function useLiveIndex() {
   const client = useQueryClient();
   useEffect(() => {
-    let pending: IndexEvent | null = null;
-    let timer: ReturnType<typeof setTimeout> | null = null;
-    let lastFlush = 0;
-    const flush = () => {
-      timer = null;
-      lastFlush = Date.now();
-      if (pending) applyIndexEvent(client, pending);
-      pending = null;
-    };
+    // Two windows over the same events: listings follow fast, chats slower.
+    const windows = [
+      { ms: LISTING_BATCH_MS, parts: { listings: true, chats: false } },
+      { ms: CHAT_BATCH_MS, parts: { listings: false, chats: true } },
+    ].map((w) => ({
+      ...w,
+      pending: null as IndexEvent | null,
+      timer: null as ReturnType<typeof setTimeout> | null,
+      last: 0,
+    }));
     const source = new EventSource("/api/events");
     source.addEventListener("open", () => publish({ connected: true }));
     source.addEventListener("error", () => publish({ connected: false }));
@@ -99,16 +109,23 @@ export function useLiveIndex() {
         (message as MessageEvent<string>).data,
       ) as IndexEvent;
       publish({ connected: true, indexing: event.indexing });
-      pending = mergeEvents(pending, event);
-      if (timer === null)
-        timer = setTimeout(
-          flush,
-          Math.max(0, lastFlush + BATCH_MS - Date.now()),
+      for (const w of windows) {
+        w.pending = mergeEvents(w.pending, event);
+        if (w.timer !== null) continue;
+        w.timer = setTimeout(
+          () => {
+            w.timer = null;
+            w.last = Date.now();
+            if (w.pending) applyIndexEvent(client, w.pending, w.parts);
+            w.pending = null;
+          },
+          Math.max(0, w.last + w.ms - Date.now()),
         );
+      }
     });
     return () => {
       source.close();
-      if (timer !== null) clearTimeout(timer);
+      for (const w of windows) if (w.timer !== null) clearTimeout(w.timer);
     };
   }, [client]);
 }
