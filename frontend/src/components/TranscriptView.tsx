@@ -448,10 +448,13 @@ function LayoutToggle() {
 }
 
 /** The chat in the reader's chosen layout. */
-export function Transcript(props: Parameters<typeof TranscriptView>[0]) {
+export function Transcript({
+  turn,
+  ...props
+}: Parameters<typeof TranscriptView>[0] & { turn?: number }) {
   const layout = usePrefs((p) => p.chatLayout);
   if (layout === "turns" && props.sessionId)
-    return <ChatView {...props} sessionId={props.sessionId} />;
+    return <ChatView {...props} sessionId={props.sessionId} initialTurn={turn} />;
   return <TranscriptView {...props} />;
 }
 

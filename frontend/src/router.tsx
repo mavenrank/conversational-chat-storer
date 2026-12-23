@@ -27,6 +27,10 @@ export const chatRoute = createRoute({
   path: "/chat/$chatId",
   validateSearch: (search: Record<string, unknown>): ChatSearch => ({
     split: typeof search.split === "string" ? search.split : undefined,
+    turn:
+      search.turn != null && Number.isInteger(Number(search.turn)) && Number(search.turn) >= 0
+        ? Number(search.turn)
+        : undefined,
   }),
   component: ChatPage,
 });

@@ -43,4 +43,6 @@ export function useOpenChat() {
 export interface ChatSearch {
   /** A child chat shown beside this one (subagent, approval review). */
   split?: string;
+  /** Scroll to this turn (0-based) when the chat opens. */
+  turn?: number;
 }

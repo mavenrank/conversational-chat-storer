@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { LegendList, type LegendListRef } from "@legendapp/list/react";
 import { FileQuestion, RotateCw } from "lucide-react";
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { queries } from "@/lib/queries";
@@ -6,6 +7,7 @@ import { isNotFound } from "@/lib/api";
 import type { Message, Turn } from "@/lib/types";
 import { ChatHeader, Notice, TranscriptSkeleton } from "../TranscriptView";
 import { TurnView } from "./TurnView";
+import { Minimap } from "./Minimap";
 
 /**
  * A chat as turns: the prompt, one line for the work, the answer.
@@ -20,8 +22,11 @@ export function ChatView({
   onOpenSubagent,
   showApprovalReviews = false,
   onClose,
+  initialTurn,
 }: {
   sessionId: string;
+  /** Open at this turn instead of the newest. */
+  initialTurn?: number;
   compact?: boolean;
   onOpenSubagent?: (id: string, title: string, isApprovalReview?: boolean) => void;
   showApprovalReviews?: boolean;
@@ -54,59 +59,37 @@ export function ChatView({
     if (first.data) Object.assign(merged, first.data.messages);
     return { turns: list, messages: merged };
   }, [pages.data, first.data]);
+  // The first turn sits in the list's header while older pages are unloaded.
+  const firstTurn = earliest > 0 ? first.data?.turns[0] : undefined;
+  const shown = useMemo(
+    () => (earliest > 0 ? turns.filter((t) => t.index !== 0) : turns),
+    [turns, earliest],
+  );
 
-  const scroller = useRef<HTMLDivElement>(null);
-  const content = useRef<HTMLDivElement>(null);
-  const atBottom = useRef(true);
-  const opened = useRef(false);
-  const anchor = useRef<{ turn: string; top: number } | null>(null);
-
-  // Open at the bottom, once the newest turns are in.
-  useLayoutEffect(() => {
-    const el = scroller.current;
-    if (!el || opened.current || turns.length === 0) return;
-    el.scrollTop = el.scrollHeight;
-    opened.current = true;
-  }, [turns.length]);
-
-  // Keep the reader's place when older turns land above.
-  useLayoutEffect(() => {
-    const el = scroller.current;
-    const saved = anchor.current;
-    if (!el || !saved) return;
-    const node = el.querySelector<HTMLElement>(`[data-turn="${saved.turn}"]`);
-    if (node) el.scrollTop += node.getBoundingClientRect().top - saved.top;
-    anchor.current = null;
-  }, [earliest]);
-
-  // Follow the end while the reader is there: content grows as Markdown and
-  // images settle, and as a running chat writes new steps.
-  useEffect(() => {
-    const el = scroller.current;
-    const inner = content.current;
-    if (!el || !inner) return;
-    const observer = new ResizeObserver(() => {
-      if (atBottom.current && opened.current) el.scrollTop = el.scrollHeight;
-    });
-    observer.observe(inner);
-    return () => observer.disconnect();
-  }, [outline.data]);
-
+  const list = useRef<LegendListRef>(null);
   const loadEarlier = useCallback(() => {
-    const el = scroller.current;
-    if (!el || !pages.hasPreviousPage || pages.isFetchingPreviousPage) return;
-    // Hold still the first loaded turn the reader can see. When none is on
-    // screen yet (the reader is up at the first turn), new turns simply land
-    // below the divider.
-    const view = el.getBoundingClientRect();
-    const seen = [...el.querySelectorAll<HTMLElement>(".page-turns > [data-turn]")].find(
-      (node) => node.getBoundingClientRect().bottom > view.top,
-    );
-    const top = seen?.getBoundingClientRect().top;
-    anchor.current =
-      seen && top !== undefined && top < view.bottom ? { turn: seen.dataset.turn!, top } : null;
-    void pages.fetchPreviousPage();
+    if (pages.hasPreviousPage && !pages.isFetchingPreviousPage) void pages.fetchPreviousPage();
   }, [pages]);
+
+  // `?turn=` and the minimap: load back to the turn, then scroll to it.
+  const [target, setTarget] = useState<number | undefined>(initialTurn);
+  useEffect(() => setTarget(initialTurn), [initialTurn]);
+  useEffect(() => {
+    if (target === undefined || !pages.data) return;
+    if (target === 0 && earliest > 0) {
+      void list.current?.scrollToOffset({ offset: 0, animated: false });
+      setTarget(undefined);
+      return;
+    }
+    if (target < earliest) {
+      if (!pages.isFetchingPreviousPage) void pages.fetchPreviousPage();
+      return;
+    }
+    const index = shown.findIndex((t) => t.index === target);
+    if (index >= 0)
+      void list.current?.scrollToIndex({ index, animated: false, viewPosition: 0 });
+    setTarget(undefined);
+  }, [target, earliest, pages, shown]);
 
   if (outline.isLoading) return <TranscriptSkeleton />;
   if (isNotFound(outline.error))
@@ -148,8 +131,38 @@ export function ChatView({
     );
 
   const data = outline.data.session;
-  const firstTurn = earliest > 0 ? first.data?.turns[0] : undefined;
   const hidden = Math.max(0, earliest - 1);
+
+  const header = (
+    <div className="mx-auto w-full max-w-[48rem] px-5">
+      {firstTurn && (
+        <TurnView
+          turn={firstTurn}
+          messages={messages}
+          sessionId={sessionId}
+          onOpenSubagent={onOpenSubagent}
+        />
+      )}
+      {earliest > 0 && (
+        <div className="my-6 flex items-center gap-3 text-xs text-muted-foreground">
+          <span className="h-px flex-1 bg-border" />
+          {hidden > 0 && (
+            <button
+              type="button"
+              onClick={loadEarlier}
+              disabled={pages.isFetchingPreviousPage}
+              className="rounded-md px-2 py-1 hover:bg-accent hover:text-foreground disabled:opacity-60"
+            >
+              {pages.isFetchingPreviousPage
+                ? "Loading earlier turns…"
+                : `${hidden} earlier ${hidden === 1 ? "turn" : "turns"}`}
+            </button>
+          )}
+          <span className="h-px flex-1 bg-border" />
+        </div>
+      )}
+    </div>
+  );
 
   return (
     <section className="transcript flex h-full min-w-0 flex-col" aria-label={data.title}>
@@ -159,61 +172,44 @@ export function ChatView({
         onOpenSubagent={onOpenSubagent}
         showApprovalReviews={showApprovalReviews}
       />
-      <div
-        ref={scroller}
-        onScroll={(event) => {
-          const el = event.currentTarget;
-          atBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
-          // Load older turns before the reader reaches them.
-          const gap = el.querySelector<HTMLElement>("[data-gap]");
-          if (gap && opened.current && gap.getBoundingClientRect().bottom > el.getBoundingClientRect().top - 1200)
-            loadEarlier();
-        }}
-        className="min-h-0 min-w-0 flex-1 overflow-y-auto overflow-x-hidden [overflow-anchor:none]"
-      >
-        <div ref={content} className="mx-auto w-full max-w-[48rem] px-5 pb-12">
-          {total === 0 && <Notice>No prompts in this chat yet</Notice>}
-          {firstTurn && (
-            <TurnView
-              turn={firstTurn}
-              messages={messages}
-              sessionId={sessionId}
-              onOpenSubagent={onOpenSubagent}
-            />
-          )}
-          {earliest > 0 && (
-            <div data-gap className="my-6 flex items-center gap-3 text-xs text-muted-foreground">
-              <span className="h-px flex-1 bg-border" />
-              {hidden > 0 ? (
-                <button
-                  type="button"
-                  onClick={loadEarlier}
-                  disabled={pages.isFetchingPreviousPage}
-                  className="rounded-md px-2 py-1 hover:bg-accent hover:text-foreground disabled:opacity-60"
-                >
-                  {pages.isFetchingPreviousPage
-                    ? "Loading earlier turns…"
-                    : `${hidden} earlier ${hidden === 1 ? "turn" : "turns"}`}
-                </button>
-              ) : null}
-              <span className="h-px flex-1 bg-border" />
-            </div>
-          )}
-          <div className="page-turns">
-            {pages.isLoading && <div className="py-8 text-center text-xs text-muted-foreground">Loading…</div>}
-            {turns.map((turn) =>
-              turn.index === 0 && firstTurn ? null : (
+      <div className="relative min-h-0 min-w-0 flex-1">
+        {total === 0 ? (
+          <Notice>No prompts in this chat yet</Notice>
+        ) : pages.isLoading ? (
+          <div className="py-8 text-center text-xs text-muted-foreground">Loading…</div>
+        ) : (
+          <LegendList
+            ref={list}
+            data={shown}
+            keyExtractor={(turn) => String(turn.index)}
+            renderItem={({ item }) => (
+              <div className="mx-auto w-full max-w-[48rem] px-5">
                 <TurnView
-                  key={turn.index}
-                  turn={turn}
+                  turn={item}
                   messages={messages}
                   sessionId={sessionId}
                   onOpenSubagent={onOpenSubagent}
                 />
-              ),
+              </div>
             )}
-          </div>
-        </div>
+            extraData={messages}
+            ListHeaderComponent={header}
+            ListFooterComponent={<div className="h-12" />}
+            estimatedItemSize={320}
+            initialScrollAtEnd={initialTurn === undefined}
+            maintainScrollAtEnd
+            maintainScrollAtEndThreshold={0.1}
+            maintainVisibleContentPosition
+            onStartReached={loadEarlier}
+            onStartReachedThreshold={1.5}
+            recycleItems={false}
+            style={{ height: "100%", overflowX: "hidden" }}
+          />
+        )}
+        <Minimap
+          turns={outline.data.turns}
+          onJump={(index) => setTarget(index)}
+        />
       </div>
     </section>
   );

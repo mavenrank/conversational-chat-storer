@@ -39,7 +39,7 @@ export function ChatPage() {
           : (tabs.find((t) => t.id === id)?.search as ChatSearch | undefined)?.split;
         return (
           <Activity key={id} mode={active ? "visible" : "hidden"}>
-            <ChatPane id={id} split={split} active={active} />
+            <ChatPane id={id} split={split} turn={active ? search.turn : undefined} active={active} />
           </Activity>
         );
       })}
@@ -47,7 +47,17 @@ export function ChatPage() {
   );
 }
 
-function ChatPane({ id, split, active }: { id: string; split?: string; active: boolean }) {
+function ChatPane({
+  id,
+  split,
+  turn,
+  active,
+}: {
+  id: string;
+  split?: string;
+  turn?: number;
+  active: boolean;
+}) {
   const navigate = useNavigate();
   const showApprovalReviews = usePrefs((p) => p.showApprovalReviews);
   const close = useTabs((s) => s.close);
@@ -77,6 +87,7 @@ function ChatPane({ id, split, active }: { id: string; split?: string; active: b
         left={
           <Transcript
             sessionId={id}
+            turn={turn}
             onOpenSubagent={openSubagent}
             showApprovalReviews={showApprovalReviews}
             onClose={() => {
