@@ -26,9 +26,31 @@ def annotate(rows: list[SessionSummary], snapshot: T3Snapshot) -> list[SessionSu
             running_children[child.parent] += 1
     out = []
     for row in rows:
-        activity = _activity(row, snapshot, running_children)
-        out.append(row.model_copy(update={"activity": activity}) if activity else row)
+        update: dict = {}
+        if activity := _activity(row, snapshot, running_children):
+            update["activity"] = activity
+        thread = None if row.device else snapshot.threads.get(snapshot.by_chat.get(row.id, ""))
+        if thread is not None:
+            ending = _ending(row.ending, thread.last_run)
+            if ending != row.ending:
+                update["ending"] = ending
+            if thread.id in snapshot.children or thread.relationship == "subagent":
+                update["started_by_agent"] = True
+        out.append(row.model_copy(update=update) if update else row)
     return out
+
+
+def _ending(transcript: str, last_run: str) -> str:
+    """T3 Code knows how its last run ended; the transcript knows why it failed."""
+    if last_run == "cancelled":
+        return "stopped"
+    if last_run == "interrupted":
+        return "interrupted"
+    if last_run == "failed":
+        return transcript if transcript in ("usage_limit", "error") else "error"
+    if last_run == "completed":
+        return "usage_limit" if transcript == "usage_limit" else ""
+    return transcript
 
 
 def _activity(

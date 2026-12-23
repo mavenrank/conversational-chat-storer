@@ -252,6 +252,12 @@ class SessionSummary(BaseModel):
     device: str | None = None
     #: Filled in for listings from the run status and T3 Code's state.
     activity: Activity | None = None
+    #: How the last turn ended when it did not finish normally: the plan's
+    #: ``usage_limit``, an API ``error``, ``interrupted`` by the person, or
+    #: ``stopped`` (cancelled, usually by the agent that started it).
+    ending: Literal["", "usage_limit", "error", "interrupted", "stopped"] = ""
+    #: Another agent started this chat (a T3 Code delegate or native subagent).
+    started_by_agent: bool = False
 
 
 class SessionDetail(SessionSummary):

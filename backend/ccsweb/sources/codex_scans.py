@@ -19,7 +19,8 @@ from typing import Any
 
 from ccsweb.models import SessionSummary
 
-CACHE_VERSION = 1
+# 2: summaries carry `ending`.
+CACHE_VERSION = 2
 Stamp = tuple[Any, ...]
 
 

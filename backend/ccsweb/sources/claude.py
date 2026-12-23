@@ -231,6 +231,7 @@ class ClaudeAdapter(SourceAdapter):
             fork_count=fork_count,
             run_status=_run_status(scan),
             status_updated_at=scan.last_at,
+            ending=scan.ending,
             source_path=str(path),
             client=scan.client,
             is_automated=is_automated(self.source_id, scan.client),
@@ -325,6 +326,7 @@ class _Scan:
         "last_stop",
         "modified_at",
         "client",
+        "ending",
     )
 
     def __init__(self) -> None:
@@ -345,6 +347,8 @@ class _Scan:
         self.modified_at = None
         #: ``entrypoint``: the app that started the session.
         self.client = ""
+        #: How the latest turn ended, when not normally (see SessionSummary.ending).
+        self.ending = ""
 
 
 def _scan(path: Path, records: list[dict[str, Any]] | None = None) -> _Scan | None:
@@ -373,6 +377,11 @@ def _scan(path: Path, records: list[dict[str, Any]] | None = None) -> _Scan | No
         scan.turns += 1
         if kind == "user" and _is_human_prompt(record):
             scan.user_turns += 1
+            scan.ending = _prompt_ending(record)
+        elif kind == "user" and _prompt_ending(record):
+            scan.ending = "interrupted"
+        elif kind == "assistant":
+            scan.ending = _assistant_ending(record)
         if not scan.root_uuid and record.get("uuid"):
             scan.root_uuid = str(record["uuid"])
         if not scan.cwd and record.get("cwd"):
@@ -413,6 +422,21 @@ def _scan(path: Path, records: list[dict[str, Any]] | None = None) -> _Scan | No
     if not scan.title:
         scan.title = first_prompt or "Untitled session"
     return scan
+
+
+def _prompt_ending(record: dict[str, Any]) -> str:
+    """A new prompt starts a fresh turn, unless it is Claude Code's interruption marker."""
+    text = _plain_text((record.get("message") or {}).get("content"))
+    return "interrupted" if text.startswith("[Request interrupted by user") else ""
+
+
+def _assistant_ending(record: dict[str, Any]) -> str:
+    """API errors Claude Code writes as assistant records; any real reply clears them."""
+    if not record.get("isApiErrorMessage"):
+        return ""
+    if record.get("error") == "rate_limit" or record.get("apiErrorStatus") == 429:
+        return "usage_limit"
+    return "error"
 
 
 def _run_status(scan: _Scan) -> str:

@@ -478,6 +478,7 @@ def _summary(native_id: str, path: Path, meta: dict, records: list[dict]) -> Ses
         providers=[str(meta.get("model_provider") or "openai")],
         usage=usage,
         run_status=_run_status(records),
+        ending=_ending(records),
         status_updated_at=latest,
     )
 
@@ -521,6 +522,26 @@ def _run_status(records: list[dict]) -> str:
                 elif payload.get("role") == "assistant" and payload.get("phase") == "final_answer":
                     status = "idle"
     return status
+
+
+def _ending(records: list[dict]) -> str:
+    """How the latest turn ended when not normally (see SessionSummary.ending)."""
+    ending = ""
+    for record in records:
+        kind, payload = record.get("type"), record.get("payload") or {}
+        subtype = payload.get("type")
+        if kind == "event_msg" and subtype in {"task_started", "turn_started", "user_message"}:
+            ending = ""
+        elif kind == "event_msg" and subtype == "turn_aborted":
+            ending = "interrupted" if payload.get("reason") == "interrupted" else "stopped"
+        elif kind == "event_msg" and subtype in {"task_complete", "turn_complete", "error"}:
+            error = payload.get("error") if subtype != "error" else payload
+            if isinstance(error, dict) or (subtype == "error" and payload.get("message")):
+                message = str((error or {}).get("message") or "").lower()
+                ending = "usage_limit" if "usage limit" in message else "error"
+            elif subtype != "error":
+                ending = ""
+    return ending
 
 
 def _activity_time(record: dict) -> datetime | None:

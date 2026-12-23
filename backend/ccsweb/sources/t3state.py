@@ -59,6 +59,9 @@ class T3Thread:
     pending_requests: int = 0
     #: Background tasks the agent started and has not collected.
     background: list[str] = field(default_factory=list)
+    #: Status of the thread's latest run: ``completed``, ``cancelled``,
+    #: ``failed``, ``interrupted``, ``running``…
+    last_run: str = ""
 
 
 @dataclass
@@ -204,6 +207,14 @@ def _load(connection: sqlite3.Connection) -> T3Snapshot:
             for task in tasks:
                 if isinstance(task, dict):
                     thread.background.append(str(task.get("description") or "background task"))
+    try:
+        for thread_id, status in connection.execute(
+            "SELECT thread_id, status FROM orchestration_v2_projection_runs ORDER BY ordinal"
+        ):
+            if thread := snapshot.threads.get(thread_id):
+                thread.last_run = status or ""
+    except sqlite3.Error:
+        pass
     _optional(
         connection,
         "SELECT thread_id FROM orchestration_v2_projection_runs WHERE status = 'running'",
