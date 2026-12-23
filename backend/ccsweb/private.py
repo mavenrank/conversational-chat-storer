@@ -19,6 +19,11 @@ The rules live in ``~/.ccsweb/private.json`` so the fleet tool can update them::
 A key left out keeps its default. Patterns are shell-style, matched against the
 lower-cased folder with ``/`` separators.
 
+The fleet tool also writes ``~/.config/fleet/private-threads.txt``: one T3
+thread id or provider session id per line, the full set including children on
+other machines. Those ids count as ``t3_threads`` and also hide any chat whose
+own id matches, on whichever machine it was found. A missing file is fine.
+
 Copies archived before this existed are left in place, hidden, until the fleet
 has imported them; ``purge`` is a separate, later step.
 """
@@ -29,7 +34,7 @@ import json
 import logging
 import threading
 from collections.abc import Iterable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from fnmatch import fnmatchcase
 from pathlib import Path
 
@@ -53,27 +58,73 @@ def _norm(path: str) -> str:
     return path.replace("\\", "/").rstrip("/").lower()
 
 
-@dataclass
-class Privacy:
-    path: Path | None
-    _rules: Rules = field(default_factory=Rules)
-    _stamp: tuple | None = None
-    _lock: threading.Lock = field(default_factory=threading.Lock)
+def default_fleet_ids_path() -> Path:
+    return Path.home() / ".config" / "fleet" / "private-threads.txt"
 
-    def rules(self) -> Rules:
-        """The current rules, re-read when the file changes."""
+
+def _id_forms(chat_id: str) -> tuple[str, ...]:
+    """``@dev/codex:abc`` -> (``codex:abc``, ``abc``): how a pinned id can name a chat."""
+    local = chat_id.split("/", 1)[1] if chat_id.startswith("@") and "/" in chat_id else chat_id
+    bare = local.split(":", 1)[1] if ":" in local else local
+    return (local, bare)
+
+
+@dataclass
+class _IdsFile:
+    """An ids-only file, one id per line, re-read when it changes."""
+
+    path: Path | None
+    _ids: frozenset[str] = frozenset()
+    _stamp: tuple | None = None
+
+    def ids(self) -> frozenset[str]:
         if self.path is None:
-            return self._rules
+            return frozenset()
         try:
             info = self.path.stat()
             stamp = (info.st_mtime_ns, info.st_size)
         except OSError:
             stamp = None
+        if stamp != self._stamp:
+            ids: frozenset[str] = frozenset()
+            if stamp is not None:
+                try:
+                    text = self.path.read_text(encoding="utf-8")
+                except OSError:
+                    # Mid-rewrite or unreadable: keep the last good set rather than none.
+                    return self._ids
+                ids = frozenset(line.strip() for line in text.splitlines() if line.strip())
+            self._stamp, self._ids = stamp, ids
+        return self._ids
+
+
+@dataclass
+class Privacy:
+    path: Path | None
+    fleet_ids: Path | None = None
+    _rules: Rules = field(default_factory=Rules)
+    _stamp: tuple | None = None
+    _extra: _IdsFile | None = None
+    _lock: threading.Lock = field(default_factory=threading.Lock)
+
+    def rules(self) -> Rules:
+        """The current rules, re-read when either file changes."""
         with self._lock:
-            if stamp != self._stamp:
-                self._stamp = stamp
-                self._rules = _read(self.path) if stamp else Rules()
-            return self._rules
+            if self.path is not None:
+                try:
+                    info = self.path.stat()
+                    stamp = (info.st_mtime_ns, info.st_size)
+                except OSError:
+                    stamp = None
+                if stamp != self._stamp:
+                    self._stamp = stamp
+                    self._rules = _read(self.path) if stamp else Rules()
+            if self._extra is None or self._extra.path != self.fleet_ids:
+                self._extra = _IdsFile(self.fleet_ids)
+            extra = self._extra.ids()
+            if not extra:
+                return self._rules
+            return replace(self._rules, t3_threads=self._rules.t3_threads | extra)
 
     def thread_private(self, thread_id: str, snapshot: T3Snapshot, rules: Rules) -> bool:
         seen: set[str] = set()
@@ -96,6 +147,9 @@ class Privacy:
         rows = list(rows)
         hidden: set[str] = set()
         for row in rows:
+            if rules.t3_threads and any(f in rules.t3_threads for f in _id_forms(row.id)):
+                hidden.add(row.id)
+                continue
             folders = [row.cwd, row.project.path if row.project else ""]
             if any(
                 fnmatchcase(_norm(folder), pattern)

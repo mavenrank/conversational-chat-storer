@@ -1,5 +1,37 @@
 # History and UI work
 
+## December 24, 2026 — two hubs (Fjora and friday-mba)
+
+The owner asked for two hubs that each take in history and catch each other
+up when they meet again.
+
+- **What a hub does.** It indexes and archives its own chats and its peers'.
+  `GET /api/hub/archive` lists its backup (id, content hash, summary; ETag
+  from `index.json`), and `GET /api/hub/archive/{id}` returns one archived
+  chat. Private (fleet) chats are left out of both. Every 10 minutes
+  (`HubSync`, `ccsweb/hub.py`) a hub copies in the other hub's chats that are
+  missing or newer, about one a second. It never deletes, and it skips chats
+  whose origin is itself, so nothing echoes back.
+- **Identity** is origin plus chat id: `@<device>/<id>`, for example
+  `@notebook14/claude:…`.
+- **One poller per slow machine.** In peers.json, `"hub": true` marks the
+  other hub. `"fallback_via": "Fjora"` means "poll this peer only after Fjora
+  has been unreachable for 15 minutes". Until then the peer's live rows are
+  dropped and its chats are served from the archive. friday-mba lists
+  notebook14 and friday-mbp that way, so the MBP still sees one listing
+  request per 300 s.
+- **Binding.** `--host` can be repeated. 0.0.0.0 is refused. Loopback trust
+  applies only on the 127.0.0.1 socket, so a request to the tailnet address
+  gets peer rules even from the same machine.
+  - Fjora: `hub.cmd` runs `ccsweb --host 127.0.0.1 --host 100.104.186.2`.
+  - Firewall rule `CCS hub 8787 (friday-mba only)`: inbound TCP 8787 for
+    `C:\Program Files\Python312\python.exe` from 100.103.176.66, any profile.
+  - `~/.ccsweb/allow` = 100.103.176.66.
+  - Two older "Python" allow rules exist, but only for the Public profile;
+    the Tailscale interface is Private.
+- **Weekly manifest.** After a backup, `index.json` is copied to
+  `~/.ccsweb/manifests/index-YYYY-MM-DD.json` once a week; 12 are kept.
+
 ## December 23, 2026 — tidy-up and speed
 
 - **Navigation.** Top bar: Chats (default; `/` opens the last chat), Projects,

@@ -81,3 +81,37 @@ def test_search_neither_indexes_nor_drops_held_chats(tmp_path):
     )
     assert loads == []
     assert "claude:old-fleet" in index.indexed()
+
+
+def test_fleet_ids_file_hides_chats_on_any_machine(tmp_path):
+    ids = tmp_path / "private-threads.txt"
+    privacy = Privacy(None, fleet_ids=ids)
+    rows = [
+        row("codex:019a-sess"),
+        SessionSummary(
+            id="@notebook14/claude:5e1f-remote", source="claude", title="r", device="notebook14"
+        ),
+        row("claude:t3-chat"),
+        row("claude:sub", is_subagent=True, parent_session_id="@notebook14/claude:5e1f-remote"),
+        row("claude:fine"),
+    ]
+    snapshot = T3Snapshot(
+        threads={"mcp:thread-x": T3Thread(id="mcp:thread-x", project="ops")},
+        by_chat={"claude:t3-chat": "mcp:thread-x"},
+    )
+    # Missing file: nothing extra is hidden, nothing breaks.
+    assert privacy.private_ids(rows, snapshot) == set()
+
+    ids.write_text("019a-sess\n\n  claude:5e1f-remote \nmcp:thread-x\n")
+    assert privacy.private_ids(rows, snapshot) == {
+        "codex:019a-sess",
+        "@notebook14/claude:5e1f-remote",
+        "claude:t3-chat",
+        "claude:sub",
+    }
+
+    # Rewritten by the fleet tool: picked up again; removed: back to nothing.
+    ids.write_text("019a-sess\n")
+    assert privacy.private_ids(rows, snapshot) == {"codex:019a-sess"}
+    ids.unlink()
+    assert privacy.private_ids(rows, snapshot) == set()
