@@ -141,11 +141,16 @@ class Rows:
         return (project.id, project.name) if project else ("none", "No folder")
 
 
-def _in_project(rows: Rows, project: str | None) -> Callable[[SessionSummary], bool]:
-    if not project:
-        return lambda _s: True
+def _in_project(
+    rows: Rows, project: str | None, device: str | None = None
+) -> Callable[[SessionSummary], bool]:
+    """Rows in one project and/or on one machine (by its lowercase name)."""
 
     def keep(summary: SessionSummary) -> bool:
+        if device and machine_name(summary.device, rows.local) != device.lower():
+            return False
+        if not project:
+            return True
         found = project_of(rows.link, summary)
         return found is not None and found.id == project
 
@@ -160,6 +165,7 @@ def timeseries(
     metric: Metric = "chats",
     days: int = 30,
     project: str | None = None,
+    device: str | None = None,
     tz_minutes: int = 0,
     today: date | None = None,
 ) -> dict:
@@ -183,7 +189,7 @@ def timeseries(
         starts = [first + timedelta(days=i) for i in range((today - first).days + 1)]
     position = {d: i for i, d in enumerate(starts)}
 
-    keep = _in_project(rows, project)
+    keep = _in_project(rows, project, device)
     all_time: Counter[str] = Counter()
     labels: dict[str, str] = {}
     values: dict[str, list[float]] = {}
@@ -238,6 +244,7 @@ def timeseries(
         "metric": metric,
         "days": days,
         "project": project,
+        "device": device,
         "buckets": [d.isoformat() for d in starts],
         "series": series,
         "total": round(sum(s["total"] for s in series), 4),

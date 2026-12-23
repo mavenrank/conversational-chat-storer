@@ -10,6 +10,7 @@ import type {
   Stats,
   CostStats,
   DeviceStatus,
+  DeviceEdit,
   SpendReport,
   Subscription,
   DeltaMatches,
@@ -58,6 +59,18 @@ async function get<T>(path: string): Promise<T> {
 export const api = {
   sources: () => get<SourceStatus[]>("/api/sources"),
   devices: () => get<DeviceStatus[]>("/api/devices"),
+  saveDevice: async (name: string, edit: DeviceEdit) => {
+    const response = await fetch(`/api/devices/${encodeURIComponent(name)}`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(edit),
+    });
+    if (!response.ok) {
+      const body = (await response.json().catch(() => null)) as { detail?: unknown } | null;
+      throw new ApiError(response.status, typeof body?.detail === "string" ? body.detail : response.statusText);
+    }
+    return (await response.json()) as DeviceStatus[];
+  },
   spend: () => get<SpendReport>("/api/spend"),
   saveSubscriptions: async (subscriptions: Subscription[]) => {
     const response = await fetch("/api/spend/subscriptions", {
@@ -126,6 +139,7 @@ export const api = {
     days: number;
     bucket: "day" | "week";
     project?: string;
+    device?: string;
   }) => {
     const query = new URLSearchParams({
       by: params.by,
@@ -135,6 +149,7 @@ export const api = {
       tz: String(tzMinutes()),
     });
     if (params.project) query.set("project", params.project);
+    if (params.device) query.set("device", params.device);
     return get<Timeseries>(`/api/stats/timeseries?${query}`);
   },
   overview: () => get<Overview>(`/api/stats/overview?tz=${tzMinutes()}`),

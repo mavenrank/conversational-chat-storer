@@ -86,16 +86,20 @@ export function SeriesChart({
   by,
   metric,
   project,
+  device,
   title,
 }: {
   days: number;
   by: StatsBy;
   metric: StatsMetric;
   project?: string;
+  device?: string;
   title?: string;
 }) {
   const bucket = days > 90 ? "week" : "day";
-  const { data, isLoading, error } = useQuery(queries.timeseries({ days, by, metric, bucket, project }));
+  const { data, isLoading, error } = useQuery(
+    queries.timeseries({ days, by, metric, bucket, project, device }),
+  );
   const [hidden, setHidden] = useState<Set<string>>(new Set());
   const shown = useMemo(() => (data?.series ?? []).filter((s) => !hidden.has(s.key)), [data, hidden]);
   const toggle = (key: string) =>

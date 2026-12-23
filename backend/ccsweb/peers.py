@@ -63,6 +63,8 @@ class PeerStatus:
     session_count: int = 0
     last_seen: str | None = None
     error: str | None = None
+    #: The peer's ``ccsweb`` version, from the header on its last listing.
+    version: str | None = None
 
 
 @dataclass
@@ -73,6 +75,8 @@ class Peer:
     list_ttl_seconds: float = 20
     #: A cold listing on a slow machine can take a while; it runs off the hot path.
     timeout_seconds: float = 60
+    #: A disabled peer keeps its last listing but is not polled.
+    enabled: bool = True
     _lock: threading.Lock = field(default_factory=threading.Lock, init=False, repr=False)
     _details: OrderedDict[str, tuple[str, SessionDetail]] = field(
         default_factory=OrderedDict, init=False
@@ -82,6 +86,20 @@ class Peer:
     def __post_init__(self) -> None:
         self.url = self.url.rstrip("/")
         self._status = PeerStatus(self.name, self.url)
+        self._seen_version: str | None = None
+
+    def configure(self, *, url=None, poll_seconds=None, enabled=None, token=None) -> None:
+        """Apply an edit from the machines page; the next poll uses it."""
+        with self._lock:
+            if url is not None:
+                self.url = url.rstrip("/")
+                self._status.url = self.url
+            if poll_seconds is not None:
+                self.list_ttl_seconds = float(poll_seconds)
+            if enabled is not None:
+                self.enabled = bool(enabled)
+            if token is not None:
+                self.token = token
 
     # HTTP -------------------------------------------------------------------
 
@@ -91,6 +109,8 @@ class Peer:
         if self.token:
             request.add_header("Authorization", f"Bearer {self.token}")
         with urllib.request.urlopen(request, timeout=self.timeout_seconds) as response:
+            # Newer peers name their version on every answer, so no extra request.
+            self._seen_version = response.headers.get("X-CCS-Version")
             return json.loads(response.read().decode("utf-8"))
 
     # Listing ----------------------------------------------------------------
@@ -122,6 +142,7 @@ class Peer:
                 not (s.is_subagent or s.is_approval_review or s.is_fork) for s in sessions
             )
             self._status.last_seen = datetime.now(UTC).isoformat()
+            self._status.version = self._seen_version or self._status.version
         return sessions
 
     def status(self) -> PeerStatus:
@@ -193,7 +214,48 @@ def load_peers(path: Path) -> list[Peer]:
             peer = Peer(str(entry["name"]), str(entry["url"]), str(entry.get("token", "")))
             # A fragile machine can be polled rarely ("poll_seconds": 300).
             peer.list_ttl_seconds = float(entry.get("poll_seconds", peer.list_ttl_seconds))
+            peer.enabled = bool(entry.get("enabled", True))
             peers.append(peer)
         except (KeyError, TypeError, ValueError):
             continue
     return peers
+
+
+#: The slowest and fastest polls the machines page accepts.
+MIN_POLL_SECONDS = 10
+MAX_POLL_SECONDS = 3600
+
+
+def save_peer(path: Path, name: str, changes: dict[str, Any]) -> dict[str, Any]:
+    """Create or update one peer in ``peers.json``, keeping every other key.
+
+    ``token`` is written only when given (``""`` removes it) and never read
+    back out: the returned entry has ``has_token`` instead.
+    """
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        data = {"peers": []}
+    if not isinstance(data, dict) or not isinstance(data.get("peers"), list):
+        raise ValueError(f"{path} is not a peers file")
+    entry = next((p for p in data["peers"] if p.get("name") == name), None)
+    if entry is None:
+        if not changes.get("url"):
+            raise ValueError("a new machine needs a url")
+        entry = {"name": name}
+        data["peers"].append(entry)
+    for key in ("url", "poll_seconds", "enabled"):
+        if changes.get(key) is not None:
+            entry[key] = changes[key]
+    if changes.get("token") is not None:
+        if changes["token"]:
+            entry["token"] = changes["token"]
+        else:
+            entry.pop("token", None)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temp = path.with_suffix(".json.tmp")
+    temp.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+    temp.replace(path)
+    public = {k: v for k, v in entry.items() if k != "token"}
+    public["has_token"] = bool(entry.get("token"))
+    return public

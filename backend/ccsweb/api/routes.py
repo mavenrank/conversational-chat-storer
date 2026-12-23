@@ -20,6 +20,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import re
 import secrets
 import threading
 from collections import OrderedDict
@@ -311,12 +312,123 @@ class DeviceOut(BaseModel):
     session_count: int = 0
     last_seen: str | None = None
     error: str | None = None
+    #: ``ccsweb`` version; peers report it on their listings (older ones do not).
+    version: str | None = None
+    poll_seconds: float | None = None
+    enabled: bool = True
+    #: A token is set for this peer. The token itself is never sent.
+    has_token: bool = False
+    #: Chats per tool, from the index.
+    sources: dict[str, int] = {}
+    last_chat_at: str | None = None
+    #: How many of its chats this machine holds a backup of.
+    archived: int = 0
+    running: int = 0
+
+
+def _device_rows() -> dict[str | None, list[SessionSummary]]:
+    rows: dict[str | None, list[SessionSummary]] = {}
+    for summary in activity.annotate(_registry.list_sessions(), _t3.snapshot()):
+        rows.setdefault(summary.device, []).append(summary)
+    return rows
+
+
+def _device_out(base: DeviceOut, rows: list[SessionSummary], archived: set[str]) -> DeviceOut:
+    sources: dict[str, int] = {}
+    for summary in rows:
+        sources[summary.source] = sources.get(summary.source, 0) + 1
+    latest = max((s.updated_at for s in rows if s.updated_at), default=None)
+    return base.model_copy(
+        update={
+            # From the index, so an offline machine still shows its last-known chats.
+            "session_count": len(rows),
+            "sources": sources,
+            "last_chat_at": latest.isoformat() if latest else None,
+            "archived": sum(s.id in archived for s in rows),
+            "running": sum(bool(s.activity and s.activity.state == "working") for s in rows),
+        }
+    )
+
+
+def _devices() -> list[DeviceOut]:
+    from ccsweb.api.app import _version
+
+    rows = _device_rows()
+    archived = set(_archive.load_index())
+    local = DeviceOut(
+        name=device_name(),
+        local=True,
+        session_count=len(rows.get(None, [])),
+        version=_version(),
+        last_seen=datetime.now(UTC).isoformat(),
+    )
+    out = [_device_out(local, rows.get(None, []), archived)]
+    for peer in _registry.peers:
+        status = peer.status()
+        base = DeviceOut(
+            **vars(status),
+            poll_seconds=peer.list_ttl_seconds,
+            enabled=peer.enabled,
+            has_token=bool(peer.token),
+        )
+        out.append(_device_out(base, rows.get(peer.name, []), archived))
+    return out
 
 
 @router.get("/devices", response_model=list[DeviceOut])
 def list_devices() -> list[DeviceOut]:
-    local = DeviceOut(name=device_name(), local=True, session_count=_registry.index.count())
-    return [local, *(DeviceOut(**vars(peer.status())) for peer in _registry.peers)]
+    return _devices()
+
+
+class DeviceEdit(BaseModel):
+    url: str | None = None
+    poll_seconds: float | None = None
+    enabled: bool | None = None
+    #: Write-only: set to change it, ``""`` to remove it, leave out to keep it.
+    token: str | None = None
+
+
+def _peers_path() -> Path:
+    return get_settings().archive_root.parent / "peers.json"
+
+
+@router.put("/devices/{name}", response_model=list[DeviceOut])
+def put_device(request: Request, name: str, edit: DeviceEdit) -> list[DeviceOut]:
+    """Add or change another machine in ``peers.json``. Only this machine may call it.
+
+    The poll interval is the user's to choose per machine (a fragile laptop
+    is polled rarely); nothing here changes it unless the request does.
+    """
+    from ccsweb.peers import MAX_POLL_SECONDS, MIN_POLL_SECONDS, Peer, save_peer
+
+    _local_only(request)
+    if name.casefold() == device_name().casefold():
+        raise HTTPException(status_code=422, detail="this machine is not a peer")
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,62}", name):
+        raise HTTPException(status_code=422, detail="names use letters, digits, . _ and -")
+    if edit.url is not None and not re.fullmatch(r"https?://[^\s/]+(:\d+)?/?", edit.url):
+        raise HTTPException(status_code=422, detail="url must look like http://host:8787")
+    if edit.poll_seconds is not None and not (
+        MIN_POLL_SECONDS <= edit.poll_seconds <= MAX_POLL_SECONDS
+    ):
+        raise HTTPException(
+            status_code=422,
+            detail=f"poll every {MIN_POLL_SECONDS} to {MAX_POLL_SECONDS} seconds",
+        )
+    changes = edit.model_dump()
+    try:
+        save_peer(_peers_path(), name, changes)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    peer = next((p for p in _registry.peers if p.name == name), None)
+    if peer is None:
+        peer = Peer(name, edit.url or "", edit.token or "")
+        peer.configure(poll_seconds=edit.poll_seconds, enabled=edit.enabled)
+        _indexer.add_peer(peer)
+    else:
+        peer.configure(**changes)
+    _registry.index.touch()
+    return _devices()
 
 
 @router.get("/sessions/{session_id:path}/blocks/{ref}", response_model=Block)
@@ -640,12 +752,13 @@ def stats_timeseries(
     metric: stats.Metric = Query(default="chats"),
     days: int = Query(default=30, ge=1, le=730),
     project: str | None = Query(default=None),
+    device: str | None = Query(default=None),
     tz: int = _TZ,
 ) -> Response:
     """Chats, prompts, output tokens or cost over time; see ccsweb/stats.py."""
     if by == "project" or project:
         _local_only(request)  # project names come from Delta, which stays local
-    key = ("timeseries", bucket, by, metric, days, project, tz, datetime.now(UTC).date())
+    key = ("timeseries", bucket, by, metric, days, project, device, tz, datetime.now(UTC).date())
     return _versioned(
         request,
         key,
@@ -657,6 +770,7 @@ def stats_timeseries(
                 metric=metric,
                 days=days,
                 project=project,
+                device=device,
                 tz_minutes=tz,
             )
         ).encode(),

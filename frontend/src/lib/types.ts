@@ -258,6 +258,25 @@ export interface DeviceStatus {
   session_count: number;
   last_seen: string | null;
   error: string | null;
+  /** ccsweb version; older peers do not report it. */
+  version: string | null;
+  poll_seconds: number | null;
+  enabled: boolean;
+  /** A token is set. The token itself is never sent to the browser. */
+  has_token: boolean;
+  sources: Record<string, number>;
+  last_chat_at: string | null;
+  /** Chats from this machine that have a backup here. */
+  archived: number;
+  running: number;
+}
+
+export interface DeviceEdit {
+  url?: string;
+  poll_seconds?: number;
+  enabled?: boolean;
+  /** Write-only: a new token, or "" to remove it. */
+  token?: string;
 }
 
 export interface Subscription {

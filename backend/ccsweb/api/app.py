@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hmac
 from contextlib import asynccontextmanager
+from functools import cache
 from ipaddress import ip_address
 from pathlib import Path
 
@@ -23,6 +24,11 @@ def _loopback(host: str | None) -> bool:
         return host == "localhost"
 
 
+#: Bumped when a response shape changes; peers and the browser cache read it.
+API_SCHEMA = "2"
+
+
+@cache
 def _version() -> str:
     version_file = Path(__file__).resolve().parents[3] / "VERSION.txt"
     try:
@@ -74,11 +80,14 @@ def create_app() -> FastAPI:
             sent = request.headers.get("authorization", "").removeprefix("Bearer ").strip()
             if not token or not hmac.compare_digest(sent, token):
                 return JSONResponse({"detail": "token required"}, status_code=401)
-        return await call_next(request)
+        response = await call_next(request)
+        # Peers learn each other's version from answers they already fetch.
+        response.headers["X-CCS-Version"] = _version()
+        return response
 
     @app.get("/health")
     def health() -> dict[str, str]:
-        return {"status": "ok", "version": _version()}
+        return {"status": "ok", "version": _version(), "schema": API_SCHEMA}
 
     _serve_web_app(app, ui_dir())
     return app

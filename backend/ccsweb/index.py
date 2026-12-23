@@ -295,5 +295,11 @@ class Indexer:
 
     def _peer_loop(self, peer) -> None:
         while not self._stop.is_set():
-            self.refresh_peer(peer)
+            if peer.enabled:
+                self.refresh_peer(peer)
             self._stop.wait(peer.list_ttl_seconds)
+
+    def add_peer(self, peer) -> None:
+        """Start polling a machine added from the machines page."""
+        self.registry.peers.append(peer)
+        self._spawn(lambda: self._peer_loop(peer), f"index-peer-{peer.name}")

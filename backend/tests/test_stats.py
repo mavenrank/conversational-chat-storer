@@ -146,3 +146,9 @@ def test_project_endpoints_answer_only_this_machine(monkeypatch):
     assert remote.get("/api/stats/overview").status_code == 403
     assert remote.get("/api/stats/timeseries?by=project").status_code == 403
     assert remote.get("/api/stats/timeseries?by=source").status_code == 200
+
+
+def test_one_machine_only():
+    data = rows([chat("claude:a", 23), chat("@mba/claude:b", 23, device="mba")])
+    assert stats.timeseries(data, days=1, device="MBA", today=TODAY)["total"] == 1
+    assert stats.timeseries(data, days=1, device="fjora", today=TODAY)["total"] == 1
