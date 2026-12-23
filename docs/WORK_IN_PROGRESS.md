@@ -29,6 +29,15 @@
   nothing). Times read "7:14 pm", "23 Dec, 7:14 pm", or with the year.
   Tables are about half as padded. Peers trust only the socket address
   (`proxy_headers=False`).
+- **Hub autostart (Fjora).** Scheduled task `CCS hub` runs at logon,
+  without a window (`conhost --headless`), as the user with no admin. It
+  starts `~/.ccsweb/hub.cmd`, which runs `uv run --no-sync ccsweb` from
+  `backend/` and restarts it 60 s after any exit. Output goes to
+  `~/.ccsweb/hub.log`. To stop it completely:
+  ```powershell
+  Stop-ScheduledTask 'CCS hub'
+  Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -match 'hub\.cmd|ccsweb' -and $_.ProcessId -ne $PID } | ForEach-Object { Stop-Process -Id $_.ProcessId }
+  ```
 - **Measured.** Opening a chat from the sidebar: 50–200 ms when its outline
   is warm, about 1.2 s for a 400-turn chat parsed cold.
 
