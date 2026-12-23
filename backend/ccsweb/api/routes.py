@@ -14,6 +14,7 @@ Endpoints:
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import secrets
 import threading
@@ -32,12 +33,13 @@ from ccsweb.config import device_name, get_settings
 from ccsweb.export.markdown import session_to_markdown
 from ccsweb.index import Indexer
 from ccsweb.lazy import elide_session, locate_block
-from ccsweb.models import Block, SessionDetail, SessionSummary, Usage
+from ccsweb.models import Block, Message, SessionDetail, SessionSummary, Usage
 from ccsweb.peers import PeerUnavailable
 from ccsweb.pricing import catalog as prices
 from ccsweb.pricing.service import CostService
 from ccsweb.registry import Registry, SourceStatus
 from ccsweb.search import SearchHit, search_sessions
+from ccsweb.turns import Turn, TurnHeader, build_turns, header, mark_running
 
 router = APIRouter(prefix="/api")
 
@@ -310,6 +312,128 @@ def get_block(session_id: str, ref: str) -> Block:
     if block is None:
         raise HTTPException(status_code=404, detail="block not found")
     return block
+
+
+# Parsed chats and their turns, so paging a long chat slices instead of reparsing
+# (the largest chat takes over a second to parse). Keyed by the index row, which
+# changes whenever the chat does.
+_parsed: OrderedDict[str, tuple[tuple, SessionDetail, list[Turn]]] = OrderedDict()
+_parsed_lock = threading.Lock()
+
+
+def _parsed_chat(session_id: str) -> tuple[SessionDetail, list[Turn], tuple]:
+    row = _registry.index.get(session_id)
+    stamp = (
+        (row.updated_at, row.message_count, row.run_status, row.usage.output_tokens)
+        if row
+        else None
+    )
+    with _parsed_lock:
+        hit = _parsed.get(session_id)
+        if hit and stamp is not None and hit[0] == stamp:
+            _parsed.move_to_end(session_id)
+            return hit[1], hit[2], stamp
+    try:
+        session = _registry.get_session(session_id)
+    except PeerUnavailable as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    if session is None:
+        raise HTTPException(status_code=404, detail="session not found")
+    turns = build_turns(session)
+    mark_running(turns, session.run_status == "running")
+    stamp = stamp or (session.updated_at, len(session.messages))
+    with _parsed_lock:
+        _parsed[session_id] = stamp, session, turns
+        _parsed.move_to_end(session_id)
+        while len(_parsed) > 8:
+            _parsed.popitem(last=False)
+    return session, turns, stamp
+
+
+class OutlineOut(BaseModel):
+    id: str
+    version: str
+    turns: list[TurnHeader]
+
+
+class TurnPageOut(BaseModel):
+    version: str
+    total: int
+    start: int
+    turns: list[Turn]
+    #: The messages these turns cover, by index, with heavy payloads elided.
+    messages: dict[int, Message]
+
+
+def _version_of(stamp: tuple) -> str:
+    return hashlib.sha1(repr(stamp).encode()).hexdigest()[:12]
+
+
+def _etagged(request: Request, etag: str, build: Callable[[], BaseModel]) -> Response:
+    """A JSON body with a strong ETag, or 304 when the browser already has it."""
+    tag = f'"{etag}"'
+    headers = {"ETag": tag, "Cache-Control": "no-cache"}
+    if request.headers.get("if-none-match") == tag:
+        return Response(status_code=304, headers=headers)
+    return Response(build().model_dump_json(), media_type="application/json", headers=headers)
+
+
+@router.get("/sessions/{session_id:path}/outline", response_model=OutlineOut)
+def get_outline(request: Request, session_id: str) -> Response:
+    """Every turn's header: prompt preview, counts, duration, status, tokens."""
+    _, turns, stamp = _parsed_chat(session_id)
+    version = _version_of(stamp)
+    return _etagged(
+        request,
+        f"o.{version}",
+        lambda: OutlineOut(id=session_id, version=version, turns=[header(t) for t in turns]),
+    )
+
+
+@router.get("/sessions/{session_id:path}/turns", response_model=TurnPageOut)
+def get_turns(
+    request: Request,
+    session_id: str,
+    start: int | None = Query(default=None, ge=0),
+    end: int | None = Query(default=None, ge=0),
+    last: int | None = Query(default=None, ge=1, le=200),
+) -> TurnPageOut:
+    """A page of turns: ``start``..``end`` (exclusive), or the ``last`` N."""
+    session, turns, stamp = _parsed_chat(session_id)
+    total = len(turns)
+    if last is not None:
+        first = max(0, total - last)
+        stop = total
+    else:
+        first = min(start or 0, total)
+        stop = min(end if end is not None else first + 16, total, first + 200)
+    version = _version_of(stamp)
+    return _etagged(
+        request,
+        f"t.{version}.{first}.{stop}",
+        lambda: _turn_page(session, turns, first, stop, version),
+    )
+
+
+def _turn_page(
+    session: SessionDetail, turns: list[Turn], first: int, stop: int, version: str
+) -> TurnPageOut:
+    page = turns[first:stop]
+    covered: dict[int, Message] = {}
+    for turn in page:
+        for index in range(turn.first, turn.last + 1):
+            covered[index] = session.messages[index]
+    view = SessionDetail.model_construct(
+        **{**session.__dict__, "messages": [m.model_copy(deep=True) for m in covered.values()]}
+    )
+    elide_session(view, get_settings().elide_threshold_bytes)
+    return TurnPageOut(
+        version=version,
+        total=len(turns),
+        start=first,
+        turns=page,
+        messages=dict(zip(covered, view.messages, strict=True)),
+    )
 
 
 @router.get("/sessions/{session_id:path}/markdown", response_class=PlainTextResponse)
