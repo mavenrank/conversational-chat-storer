@@ -15,7 +15,7 @@ from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 
 from ccsweb.api.routes import router, start_background, stop_background
-from ccsweb.config import access_token, allowed_clients, get_settings
+from ccsweb.config import access_token, allowed_clients, extra_hosts, get_settings
 
 
 def _loopback(host: str | None) -> bool:
@@ -23,6 +23,54 @@ def _loopback(host: str | None) -> bool:
         return host is not None and ip_address(host).is_loopback
     except ValueError:
         return host == "localhost"
+
+
+#: Header the web app adds to every change it asks for. A form on another site
+#: cannot set it, and a script on another site would need a CORS preflight,
+#: which only the dev server's origins pass.
+WRITE_HEADER = "X-CCS-Request"
+
+#: Body types a plain HTML form can send without a preflight.
+_FORM_TYPES = ("application/x-www-form-urlencoded", "multipart/form-data", "text/plain")
+
+
+def allowed_hosts(server: tuple[str, int | None] | None) -> set[str]:
+    """``Host`` values this socket answers to; anything else is DNS rebinding.
+
+    A page on another domain can point its name at 127.0.0.1 or a tailnet
+    address and become same-origin with CCS; its requests still carry that
+    domain in ``Host``. Only the addresses CCS is actually reached by pass:
+    loopback names, the address of the socket the request arrived on, and any
+    names listed in ``CCSWEB_ALLOWED_HOSTS`` (a MagicDNS name, say).
+    """
+    hosts: set[str] = set()
+    port = server[1] if server else None
+    names = {"127.0.0.1", "localhost", "[::1]"}
+    if server and server[0]:
+        bound = server[0]
+        names.add(f"[{bound}]" if ":" in bound else bound)
+    names |= {h.lower() for h in extra_hosts()}
+    for name in names:
+        if port:
+            hosts.add(f"{name}:{port}".lower())
+        if port in (None, 80):
+            hosts.add(name.lower())
+    return hosts
+
+
+def _network_socket(server: tuple[str, int | None] | None) -> bool:
+    """Whether the request arrived on a non-loopback address (the tailnet listener)."""
+    try:
+        return server is not None and not ip_address(server[0]).is_loopback
+    except ValueError:
+        return False  # a name, as in tests; real sockets report an address
+
+
+def _origin_ok(origin: str, hosts: set[str], cors: list[str]) -> bool:
+    if origin in cors:
+        return True
+    scheme, _, rest = origin.partition("://")
+    return scheme in ("http", "https") and rest.lower() in hosts
 
 
 #: Bumped when a response shape changes; peers and the browser cache read it.
@@ -72,11 +120,30 @@ def create_app() -> FastAPI:
     async def require_token(request: Request, call_next):
         # Chat history is private: anything not on this machine must be an
         # allowed tailnet device or present the shared token.
+        server = request.scope.get("server")
+        hosts = allowed_hosts(server)
+        if request.headers.get("host", "").lower() not in hosts:
+            return JSONResponse({"detail": "unknown host"}, status_code=421)
         host = request.client.host if request.client else None
-        if not _loopback(host) and request.method not in ("GET", "HEAD", "OPTIONS"):
+        # Loopback is trusted only on the loopback socket: a request reaching the
+        # tailnet address gets the rules for other machines, even from this one.
+        local = _loopback(host) and not _network_socket(server)
+        writing = request.method not in ("GET", "HEAD", "OPTIONS")
+        if not local and writing:
             # Other machines only read; archiving and repricing stay local.
             return JSONResponse({"detail": "read-only for other machines"}, status_code=405)
-        if not _loopback(host) and host not in allowed_clients():
+        if writing:
+            # Cross-site requests to 127.0.0.1: the browser would send them, so
+            # only the web app's own requests may change anything.
+            origin = request.headers.get("origin")
+            content_type = request.headers.get("content-type", "").split(";")[0].strip().lower()
+            if (
+                request.headers.get(WRITE_HEADER) != "1"
+                or (origin is not None and not _origin_ok(origin, hosts, settings.cors_origins))
+                or content_type in _FORM_TYPES
+            ):
+                return JSONResponse({"detail": "cross-site request refused"}, status_code=403)
+        if not local and host not in allowed_clients():
             token = access_token()
             sent = request.headers.get("authorization", "").removeprefix("Bearer ").strip()
             if not token or not hmac.compare_digest(sent, token):

@@ -60,13 +60,16 @@ async function get<T>(path: string, signal?: AbortSignal): Promise<T> {
   return response.json() as Promise<T>;
 }
 
+/** Marks a change as coming from this app; the server refuses writes without it (CSRF). */
+const WRITE = { "X-CCS-Request": "1" } as const;
+
 export const api = {
   sources: () => get<SourceStatus[]>("/api/sources"),
   devices: () => get<DeviceStatus[]>("/api/devices"),
   saveDevice: async (name: string, edit: DeviceEdit) => {
     const response = await fetch(`/api/devices/${encodeURIComponent(name)}`, {
       method: "PUT",
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", ...WRITE },
       body: JSON.stringify(edit),
     });
     if (!response.ok) {
@@ -79,7 +82,7 @@ export const api = {
   saveSubscriptions: async (subscriptions: Subscription[]) => {
     const response = await fetch("/api/spend/subscriptions", {
       method: "PUT",
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", ...WRITE },
       body: JSON.stringify(subscriptions),
     });
     if (!response.ok)
@@ -172,7 +175,7 @@ export const api = {
   delta: () => get<DeltaMatches>("/api/delta"),
   costs: () => get<CostStats>("/api/costs"),
   refreshCosts: async () => {
-    const response = await fetch("/api/costs/refresh", { method: "POST" });
+    const response = await fetch("/api/costs/refresh", { method: "POST", headers: WRITE });
     if (!response.ok)
       throw new Error(`${response.status} ${response.statusText}`);
     return (await response.json()) as CostStats;
@@ -181,7 +184,7 @@ export const api = {
   archive: {
     stats: () => get<ArchiveStats>("/api/archive"),
     run: async () => {
-      const response = await fetch("/api/archive/run", { method: "POST" });
+      const response = await fetch("/api/archive/run", { method: "POST", headers: WRITE });
       if (!response.ok)
         throw new Error(`${response.status} ${response.statusText}`);
       return (await response.json()) as ArchiveStats;

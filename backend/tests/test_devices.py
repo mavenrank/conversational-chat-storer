@@ -53,7 +53,12 @@ def test_put_device_edits_the_running_peer(tmp_path, monkeypatch):
     monkeypatch.setattr(routes._registry, "peers", [peer])
     added = []
     monkeypatch.setattr(routes._indexer, "add_peer", added.append)
-    client = TestClient(create_app(), client=("127.0.0.1", 50000))
+    client = TestClient(
+        create_app(),
+        client=("127.0.0.1", 50000),
+        base_url="http://127.0.0.1:8787",
+        headers={"X-CCS-Request": "1"},
+    )
 
     response = client.put("/api/devices/mba", json={"poll_seconds": 120, "token": "t"})
     assert response.status_code == 200

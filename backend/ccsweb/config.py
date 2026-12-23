@@ -77,6 +77,12 @@ def allowed_clients() -> set[str]:
     return {part.strip() for part in raw.replace(",", " ").split() if part.strip()}
 
 
+def extra_hosts() -> set[str]:
+    """Extra names this machine is reached by (``CCSWEB_ALLOWED_HOSTS``), e.g. MagicDNS."""
+    raw = os.environ.get(f"{_ENV_PREFIX}ALLOWED_HOSTS", "")
+    return {part.strip() for part in raw.replace(",", " ").split() if part.strip()}
+
+
 def _path_from_env(name: str, default: Path) -> Path:
     raw = os.environ.get(f"{_ENV_PREFIX}{name}")
     return Path(raw).expanduser() if raw else default
