@@ -33,6 +33,9 @@ class ScanCache:
         self._wake = threading.Event()
         self._worker: threading.Thread | None = None
         self._dirty = 0
+        #: Ids of private chats among the given summaries. They stay in memory only:
+        #: the file on disk never holds a private chat's summary.
+        self.private: Callable[[list[SessionSummary]], set[str]] | None = None
         self._load()
 
     # Reads -----------------------------------------------------------------
@@ -151,14 +154,24 @@ class ScanCache:
         with self._lock:
             if not self._dirty:
                 return
-            payload = {
-                "version": CACHE_VERSION,
-                "entries": {
-                    key: {"stamp": list(stamp), "summary": summary.model_dump(mode="json")}
-                    for key, (stamp, summary) in self._entries.items()
-                },
-            }
+            entries = dict(self._entries)
             self._dirty = 0
+        hidden: set[str] = set()
+        if self.private is not None and entries:
+            try:
+                hidden = self.private([summary for _, summary in entries.values()])
+            except Exception:  # unsure what is private: write nothing this round
+                with self._lock:
+                    self._dirty += 1
+                return
+        payload = {
+            "version": CACHE_VERSION,
+            "entries": {
+                key: {"stamp": list(stamp), "summary": summary.model_dump(mode="json")}
+                for key, (stamp, summary) in entries.items()
+                if summary.id not in hidden
+            },
+        }
         try:
             self.path.parent.mkdir(parents=True, exist_ok=True)
             tmp = self.path.with_suffix(".tmp")

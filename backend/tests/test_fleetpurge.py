@@ -207,3 +207,17 @@ def test_shred_only_touches_export_folders(home, tmp_path):
     assert (other / "keep.txt").exists()
     assert shred(dest) == 13  # 4 chats x 3 files, plus the marker
     assert not dest.exists()
+
+
+def test_survey_finds_scan_entries_known_only_from_the_cache(home):
+    scans = json.loads((home / "codex-scans.json").read_text())
+    scans["entries"]["/h/.codex/sessions/rollout-only.jsonl"] = {"summary": {"id": "codex:9f-only"}}
+    (home / "codex-scans.json").write_text(json.dumps(scans))
+    pins = json.loads((home / "private.json").read_text())
+    pins["t3_threads"].append("9f-only")
+    (home / "private.json").write_text(json.dumps(pins))
+    held = survey(home, privacy(home))
+    assert "codex:9f-only" in held.private
+    assert held.counts()["codex_scan_cache"] == 2
+    purge(held)
+    assert "rollout-only" not in (home / "codex-scans.json").read_text()

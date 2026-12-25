@@ -175,7 +175,15 @@ def survey(home: Path, privacy: Privacy | None = None, snapshot=None) -> Holding
         and (cid not in held.summaries or not held.summaries[cid].device)
     }
     scans = _read_entries(home / "codex-scans.json")
-    held.scans = {path for path, entry in scans.items() if _scan_id(path, entry) in local_bare}
+    for path, entry in scans.items():
+        sid = _scan_id(path, entry)
+        if sid is None:
+            continue
+        if sid in pins or f"codex:{sid}" in pins:  # known only from the cache itself
+            held.private.add(f"codex:{sid}")
+            local_bare.add(sid)
+        if sid in local_bare:
+            held.scans.add(path)
     costs = _read_json(home / "cost-cache.json").get("sessions", {})
     held.costs = {cid for cid in costs if cid in held.private} if isinstance(costs, dict) else set()
     return held

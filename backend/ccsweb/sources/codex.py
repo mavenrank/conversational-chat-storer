@@ -68,6 +68,10 @@ class CodexAdapter(SourceAdapter):
         self._details: OrderedDict[Path, tuple[tuple, SessionDetail]] = OrderedDict()
         self._history_overview: tuple[tuple, dict] | None = None
 
+    @property
+    def scan_cache(self) -> ScanCache:
+        return self._scans
+
     @staticmethod
     def default_root() -> Path:
         return Path.home() / ".codex"

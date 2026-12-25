@@ -69,6 +69,11 @@ class Registry:
     def __post_init__(self) -> None:
         for peer in self.peers:
             self.wire(peer)
+        # Caches an adapter writes to disk leave private chats out, like everything else.
+        for adapter in self.adapters.values():
+            cache = getattr(adapter, "scan_cache", None)
+            if cache is not None:
+                cache.private = lambda rows: self.private(rows) if self.private else set()
 
     def wire(self, peer: Peer) -> None:
         """Hand ``peer``'s polling to its hub while that hub answers."""
