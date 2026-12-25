@@ -219,5 +219,6 @@ def test_survey_finds_scan_entries_known_only_from_the_cache(home):
     held = survey(home, privacy(home))
     assert "codex:9f-only" in held.private
     assert held.counts()["codex_scan_cache"] == 2
+    assert held.counts()["by_origin_provider"]["this machine / codex"] == 3
     purge(held)
     assert "rollout-only" not in (home / "codex-scans.json").read_text()

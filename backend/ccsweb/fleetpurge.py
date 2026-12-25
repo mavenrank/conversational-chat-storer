@@ -85,7 +85,12 @@ class Holdings:
         kinds = collections.Counter()
         for cid in self.private:
             s = self.summaries.get(cid)
-            origin = (s.device if s and s.device else "this machine") if s else "unknown"
+            if s is not None:
+                origin = s.device or "this machine"
+            elif cid.startswith(PEER_PREFIX) and "/" in cid:
+                origin = cid[1:].split("/", 1)[0]
+            else:
+                origin = "this machine"
             source = s.source if s else _local_id(cid).split(":", 1)[0]
             kinds[f"{origin} / {source}"] += 1
         return {
