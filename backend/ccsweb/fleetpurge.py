@@ -319,6 +319,11 @@ def _overwrite(path: Path) -> None:
 def _atomic_json(path: Path, data: dict) -> None:
     temp = path.with_suffix(path.suffix + ".tmp")
     temp.write_text(json.dumps(data, indent=1), encoding="utf-8")
+    # Keep the old file's permissions: a fresh file gets the umask (often world-readable).
+    try:
+        os.chmod(temp, path.stat().st_mode & 0o777)
+    except OSError:
+        pass
     temp.replace(path)
 
 
@@ -367,7 +372,9 @@ def purge(held: Holdings) -> dict:
     done["manifest_entries"] = sum(
         _drop_entries(home / "manifests" / name, ids) for name, ids in held.manifests.items() if ids
     )
-    if held.searched and (home / "search.sqlite").exists():
+    # Both databases are vacuumed even with nothing to delete: rows the server dropped
+    # earlier can still sit in free pages or old WAL frames.
+    if (home / "search.sqlite").exists():
         ids = sorted(held.searched)
         marks = ",".join("?" * len(ids))
         _scrub_sqlite(
@@ -375,15 +382,18 @@ def purge(held: Holdings) -> dict:
             [
                 (f"DELETE FROM fts WHERE chat IN ({marks})", tuple(ids)),
                 (f"DELETE FROM indexed WHERE chat IN ({marks})", tuple(ids)),
-            ],
+            ]
+            if ids
+            else [],
             fts="fts",
         )
     done["search_chats"] = len(held.searched)
-    if held.live and (home / "index.sqlite").exists():
+    if (home / "index.sqlite").exists():
         ids = sorted(held.live)
         marks = ",".join("?" * len(ids))
         _scrub_sqlite(
-            home / "index.sqlite", [(f"DELETE FROM sessions WHERE id IN ({marks})", tuple(ids))]
+            home / "index.sqlite",
+            [(f"DELETE FROM sessions WHERE id IN ({marks})", tuple(ids))] if ids else [],
         )
     done["listing_cache"] = len(held.live)
     done["codex_scan_cache"] = _drop_entries(home / "codex-scans.json", held.scans)

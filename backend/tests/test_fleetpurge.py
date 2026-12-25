@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 import shutil
 import sqlite3
+import stat
+import sys
 from datetime import UTC, datetime
 
 import pytest
@@ -166,6 +168,32 @@ def test_purge_removes_every_copy_and_keeps_the_rest(home):
     ]
     # Running it again finds nothing more to do.
     assert purge(survey(home, privacy(home)))["archive_files"] == 0
+
+
+def test_purge_scrubs_rows_the_server_already_dropped(home):
+    # The server deleted a private listing row on its own, without secure_delete: the
+    # bytes stay in a free page until something vacuums the file.
+    with sqlite3.connect(home / "index.sqlite") as c:
+        c.execute("PRAGMA secure_delete=OFF")
+        c.execute(
+            "INSERT INTO sessions VALUES ('codex:gone-earlier', '', 'local', 'd', ?)",
+            ("leftover title of gone-earlier" * 50,),
+        )
+        c.commit()
+        c.execute("DELETE FROM sessions WHERE id = 'codex:gone-earlier'")
+    assert b"leftover title of gone-earlier" in (home / "index.sqlite").read_bytes()
+    held = survey(home, privacy(home))
+    held.live.clear()  # nothing left to delete in the listing cache
+    purge(held)
+    assert b"leftover title of gone-earlier" not in (home / "index.sqlite").read_bytes()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX permission bits")
+def test_purge_keeps_file_permissions(home):
+    target = home / "archive" / "index.json"
+    target.chmod(0o600)
+    purge(survey(home, privacy(home)))
+    assert stat.S_IMODE(target.stat().st_mode) == 0o600
 
 
 def test_shred_only_touches_export_folders(home, tmp_path):
