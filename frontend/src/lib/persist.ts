@@ -15,13 +15,17 @@ export const persister = createAsyncStoragePersister({
     setItem: (key, value) => set(key, value),
     removeItem: (key) => del(key),
   },
-  key: "ccsweb.queries.v1",
+  key: "ccsweb.queries.v2",
   // The whole cache is serialised on each save; live chats change often.
   throttleTime: 5000,
 });
 
+// v1 was written before fleet chats were purged and may still hold their
+// listings or turns: delete it outright rather than leave it to expire.
+void del("ccsweb.queries.v1").catch(() => {});
+
 /** Bump when a response shape changes, so old copies are dropped. */
-export const CACHE_BUSTER = "turns-1";
+export const CACHE_BUSTER = "purge-1";
 export const MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 
 const LISTINGS = new Set(["sessions", "sources", "devices", "stats", "delta", "spend", "archive"]);

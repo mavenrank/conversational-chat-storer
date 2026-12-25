@@ -5,8 +5,15 @@ from __future__ import annotations
 import argparse
 import sys
 
+MAINTENANCE = {"fleet-export", "purge-private", "fleet-shred"}
+
 
 def main() -> None:
+    if len(sys.argv) > 1 and sys.argv[1] in MAINTENANCE:
+        from ccsweb.fleetpurge import main as maintenance
+
+        maintenance(sys.argv[1:])
+        return
     parser = argparse.ArgumentParser(description="Run the ccsweb API server.")
     parser.add_argument(
         "--host",
