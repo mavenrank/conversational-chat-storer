@@ -43,14 +43,20 @@ def test_duplicate_snapshots_collapse_to_newest(root: Path):
     session is listed. This is the exact shape that produced a session whose
     entry contained the whole conversation alongside stale copies."""
     stale = [{"id": "1", "type": "user", "content": "hi", "timestamp": None}]
-    fresh = stale + [
-        {"id": "2", "type": "gemini", "content": "hello", "model": "gemini-3-flash"}
-    ]
+    fresh = stale + [{"id": "2", "type": "gemini", "content": "hello", "model": "gemini-3-flash"}]
 
-    _write(root, "p1", "session-2026-02-07T17-08-b776145d.json",
-           _session("b776145d", stale, "2026-02-07T17:10:00.000Z"))
-    _write(root, "p1", "session-2026-02-07T17-09-b776145d.json",
-           _session("b776145d", fresh, "2026-02-08T13:58:48.913Z"))
+    _write(
+        root,
+        "p1",
+        "session-2026-02-07T17-08-b776145d.json",
+        _session("b776145d", stale, "2026-02-07T17:10:00.000Z"),
+    )
+    _write(
+        root,
+        "p1",
+        "session-2026-02-07T17-09-b776145d.json",
+        _session("b776145d", fresh, "2026-02-08T13:58:48.913Z"),
+    )
 
     sessions = GeminiAdapter(root).list_sessions()
 
@@ -85,15 +91,20 @@ def test_assistant_metadata_is_parsed(root: Path):
                 "id": "read_file-1",
                 "name": "read_file",
                 "args": {"file_path": "app/main.py"},
-                "result": [
-                    {"functionResponse": {"response": {"output": "print('hi')"}}}
-                ],
+                "result": [{"functionResponse": {"response": {"output": "print('hi')"}}}],
             }
         ],
     }
-    _write(root, "p1", "session-a.json",
-           _session("sid-a", [{"id": "u", "type": "user", "content": "go"}, message],
-                    "2026-02-07T17:10:00.000Z"))
+    _write(
+        root,
+        "p1",
+        "session-a.json",
+        _session(
+            "sid-a",
+            [{"id": "u", "type": "user", "content": "go"}, message],
+            "2026-02-07T17:10:00.000Z",
+        ),
+    )
 
     detail = GeminiAdapter(root).get_session("sid-a")
     assert detail is not None

@@ -12,7 +12,7 @@ directly, and lets the markdown exporter stay a pure projection of this model.
 
 from __future__ import annotations
 
-from typing import Annotated, Literal, Union
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, Field
 
@@ -127,15 +127,13 @@ class GenericDetail(Heavy):
 
 
 ToolDetail = Annotated[
-    Union[
-        FileReadDetail,
-        FileWriteDetail,
-        FileEditDetail,
-        CommandDetail,
-        SearchDetail,
-        SubagentDetail,
-        GenericDetail,
-    ],
+    FileReadDetail
+    | FileWriteDetail
+    | FileEditDetail
+    | CommandDetail
+    | SearchDetail
+    | SubagentDetail
+    | GenericDetail,
     Field(discriminator="category"),
 ]
 
@@ -185,6 +183,6 @@ class ToolUseBlock(BaseModel):
 
 
 Block = Annotated[
-    Union[TextBlock, ThinkingBlock, ToolUseBlock],
+    TextBlock | ThinkingBlock | ToolUseBlock,
     Field(discriminator="kind"),
 ]

@@ -1,300 +1,461 @@
-"""Cached model pricing.
+"""Model prices from public price lists, so nobody types rates in by hand.
 
-Modelly is the source of truth, but it only answers while its desktop app is
-open. So every model we look up is written to a JSON cache, and the cache is
-what pricing actually reads. The API is contacted only to fill gaps or on an
-explicit refresh.
+CCS used to keep its own rate table, which went stale the week a new model
+shipped. It now reads two lists that are maintained upstream and updated
+within days of a release:
 
-Resolution order for any (provider, model):
+* `models.dev <https://models.dev/api.json>`_: per-provider catalogs, including
+  gateways (OpenCode Zen and Go, GitHub Copilot, OpenRouter, NVIDIA), with cache
+  rates and long-context tiers as absolute prices.
+* `LiteLLM <https://github.com/BerriAI/litellm>`_'s
+  ``model_prices_and_context_window.json``: per-token prices, including
+  Anthropic's 1-hour cache writes and ``*_above_<N>k_tokens`` tiers.
 
-1. the JSON cache — works offline, no network on the hot path
-2. Modelly's API — consulted for models the cache has never seen
-3. ``pricing.yaml`` — the hand-maintained fallback, so a cold cache with Modelly
-   closed still produces figures rather than blanks
+Both are downloaded once a day into ``~/.ccsweb/prices`` as zstd-compressed
+copies named by date, written only when the content changed. The dated copies
+are a price history: a model that is later retired and dropped from the lists
+is still priced from the last copy that had it.
 
-Models that resolve nowhere are reported by name rather than priced at zero, so
-a gap is visible instead of silently deflating the total.
+``overrides.json`` (next to this module) holds only what the lists cannot say:
+models a subscription includes that the API does not sell, spelling aliases,
+and any rate that has to be corrected by hand.
+
+This replaced Modelly, the user's separate price aggregator (see
+docs/WORK_IN_PROGRESS.md, "Prices from public lists").
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
-from dataclasses import dataclass
-from datetime import datetime, timezone
+import logging
+import re
+import threading
+import urllib.request
+from collections.abc import Callable, Iterable, Iterator
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from functools import lru_cache
 from pathlib import Path
-from typing import Any
+
+import zstandard
 
 from ccsweb.models import Usage
-from ccsweb.pricing.modelly import (
-    NANO_PER_USD,
-    TOKENS_PER_UNIT,
-    ModellyClient,
-    ModellyUnavailable,
-    ModelPricing,
-    Tier,
-)
 
-CACHE_VERSION = 1
+logger = logging.getLogger(__name__)
 
-#: Maps the provider ids our adapters record onto Modelly plan ids, in
-#: preference order. OpenCode records ``providerID`` per message, which is
-#: exactly the distinction that matters: Go and Zen price the same models
-#: differently.
-PROVIDER_TO_PLANS: dict[str, list[str]] = {
-    "opencode-go": ["opencode-go"],
-    "opencode": ["opencode-zen-paygo", "opencode-zen", "opencode"],
-    "github-copilot": ["github-copilot", "anthropic-direct"],
-    "anthropic": ["anthropic-direct", "anthropic"],
-    "google": ["google-direct", "google", "gemini"],
-    "openai": ["openai-direct", "openai"],
+LISTS = {
+    "models.dev": "https://models.dev/api.json",
+    "litellm": (
+        "https://raw.githubusercontent.com/BerriAI/litellm/main/"
+        "model_prices_and_context_window.json"
+    ),
 }
+
+#: How a chat's provider id maps onto each list: (models.dev provider, LiteLLM prefix).
+GATEWAYS: dict[str, tuple[str, str | None]] = {
+    "opencode": ("opencode", None),
+    "opencode-go": ("opencode-go", "opencode_go"),
+    "github-copilot": ("github-copilot", "github_copilot"),
+    "openrouter": ("openrouter", "openrouter"),
+    "nvidia": ("nvidia", "nvidia_nim"),
+}
+#: Labs searched for a model's own price, in order.
+LABS = (
+    "openai",
+    "anthropic",
+    "google",
+    "deepseek",
+    "minimax",
+    "moonshotai",
+    "zai",
+    "alibaba",
+    "xiaomi",
+    "xai",
+    "mistral",
+)
+#: LiteLLM prefixes that are a lab's own API (or its cloud) rather than a reseller.
+_LAB_PREFIXES = ("vertex_ai", "gemini", "deepseek", "moonshot", "minimax", "xai", "mistral")
+
+_DATE_SUFFIX = re.compile(r"-(?:20\d{6}|\d{4}-\d{2}-\d{2})$")
+_FIELDS = ("input", "output", "cache_read", "cache_write", "cache_write_1h")
+
+
+@dataclass(frozen=True)
+class Rate:
+    """USD per million tokens. ``None`` means the list does not say."""
+
+    input: float | None
+    output: float | None
+    cache_read: float | None = None
+    cache_write: float | None = None
+    cache_write_1h: float | None = None
+    #: Requests with more context tokens than this use ``long`` instead.
+    threshold: int = 0
+    long: dict[str, float | None] | None = None
+    free: bool = False
+    #: Where the price came from, e.g. ``models.dev opencode-go``.
+    source: str = ""
+
+    def price(self, usage: Usage, tiered: bool = True) -> float | None:
+        """Cost of one request, or ``None`` if this rate lacks a needed field."""
+        if self.free:
+            return 0.0
+        rates = {k: getattr(self, k) for k in _FIELDS}
+        if tiered and self.long and self.threshold and usage.context_tokens > self.threshold:
+            rates.update({k: v for k, v in self.long.items() if v is not None})
+        amounts = (
+            (usage.input_tokens, rates["input"]),
+            (usage.cached_tokens, rates["cache_read"]),
+            (usage.cache_write_tokens, rates["cache_write"]),
+            (usage.cache_write_1h_tokens, rates["cache_write_1h"]),
+            (usage.generated_tokens, rates["output"]),
+        )
+        if any(count > 0 and value is None for count, value in amounts):
+            return None
+        return sum(count * (value or 0) for count, value in amounts) / 1_000_000
+
+
+def _from_models_dev(cost: dict, source: str) -> Rate | None:
+    if not isinstance(cost, dict) or cost.get("input") is None:
+        return None
+    tier = next(
+        (t for t in cost.get("tiers") or [] if (t.get("tier") or {}).get("type") == "context"),
+        None,
+    )
+    return Rate(
+        input=cost.get("input"),
+        output=cost.get("output"),
+        cache_read=cost.get("cache_read"),
+        cache_write=cost.get("cache_write"),
+        threshold=int(tier["tier"].get("size") or 0) if tier else 0,
+        long={k: tier.get(k) for k in _FIELDS if k in tier} if tier else None,
+        free=not cost.get("input") and not cost.get("output"),
+        source=source,
+    )
+
+
+_LL_FIELDS = {
+    "input": "input_cost_per_token",
+    "output": "output_cost_per_token",
+    "cache_read": "cache_read_input_token_cost",
+    "cache_write": "cache_creation_input_token_cost",
+    "cache_write_1h": "cache_creation_input_token_cost_above_1hr",
+}
+_LL_TIER = re.compile(r"^input_cost_per_token_above_(\d+)k_tokens$")
+
+
+def _per_million(value) -> float | None:
+    return round(value * 1_000_000, 9) if isinstance(value, (int, float)) else None
+
+
+def _from_litellm(entry: dict, source: str) -> Rate | None:
+    if not isinstance(entry, dict) or entry.get("input_cost_per_token") is None:
+        return None
+    base = {k: _per_million(entry.get(key)) for k, key in _LL_FIELDS.items()}
+    tiers = sorted(int(m[1]) for k in entry if (m := _LL_TIER.match(k)))
+    long = None
+    if tiers:
+        suffix = f"_above_{tiers[0]}k_tokens"
+        long = {
+            k: _per_million(entry.get(key + suffix))
+            for k, key in _LL_FIELDS.items()
+            if entry.get(key + suffix) is not None
+        }
+    return Rate(
+        **base,
+        threshold=tiers[0] * 1000 if tiers else 0,
+        long=long,
+        free=not base["input"] and not base["output"],
+        source=source,
+    )
+
+
+def _from_override(entry: dict) -> Rate:
+    """Hand-written rows use the old table's shape: base rates plus multipliers."""
+    long = None
+    if entry.get("long_context_threshold"):
+        i, o = entry.get("long_input_multiplier", 1), entry.get("long_output_multiplier", 1)
+        long = {
+            "input": entry["input"] * i,
+            "output": entry["output"] * o,
+            **{k: entry[k] * i for k in ("cache_read", "cache_write") if entry.get(k) is not None},
+        }
+    return Rate(
+        input=entry.get("input"),
+        output=entry.get("output"),
+        cache_read=entry.get("cache_read"),
+        cache_write=entry.get("cache_write"),
+        cache_write_1h=entry.get("cache_write_1h"),
+        threshold=int(entry.get("long_context_threshold") or 0),
+        long=long,
+        source="CCS override",
+    )
+
+
+@lru_cache(maxsize=1)
+def overrides() -> dict:
+    return json.loads(Path(__file__).with_name("overrides.json").read_text(encoding="utf-8"))
+
+
+def lab_of(provider: str | None) -> str | None:
+    """The lab behind a provider id: ``openai_token_sharing`` is still OpenAI."""
+    if not provider:
+        return None
+    provider = provider.lower()
+    if provider in GATEWAYS:
+        return None
+    for lab in LABS:
+        if provider.startswith(lab):
+            return lab
+    return {"gemini": "google", "vertex_ai": "google", "claude": "anthropic"}.get(provider)
+
+
+def names(model: str) -> list[str]:
+    """Spellings to try: ``claude-opus-5-5`` is ``claude-opus-5.5`` in some lists."""
+    raw = model.strip()
+    lower = raw.lower()
+    bare = _DATE_SUFFIX.sub("", lower.rsplit("/", 1)[-1])
+    found = [raw, lower, bare, _DATE_SUFFIX.sub("", lower)]
+    if match := re.match(r"^(claude-[a-z]+-\d+)-(\d+)$", bare):
+        found.append(f"{match[1]}.{match[2]}")
+    found.append(re.sub(r"(\d)\.(\d)", r"\1-\2", bare))
+    aliases = overrides().get("aliases", {})
+    found += [aliases[n] for n in list(found) if n in aliases]
+    return list(dict.fromkeys(found))
+
+
+def is_free(model: str) -> bool:
+    """Free tiers say so in the id (``:free``, ``-free``)."""
+    lower = model.lower()
+    return lower.endswith((":free", "-free")) or "-free-" in lower
 
 
 @dataclass
-class CostBreakdown:
-    """What one usage record cost, and on what basis."""
+class PriceCatalog:
+    models_dev: dict
+    litellm: dict
+    #: Date of the newest copy of each list, e.g. ``2026-12-23``.
+    dates: dict[str, str] = field(default_factory=dict)
+    #: Older catalogs, newest first, consulted for models the current lists dropped.
+    older: Callable[[], Iterable[PriceCatalog]] | None = None
 
-    input_usd: float = 0.0
-    output_usd: float = 0.0
-    cached_usd: float = 0.0
-    total_usd: float = 0.0
-
-    model: str = ""
-    plan_id: str = ""
-    plan_name: str = ""
-    #: Where the rates came from: "modelly", "cache", "inferred-free" or
-    #: "unpriced".
-    basis: str = "unpriced"
-    #: True when the seller bills a flat subscription, so this is a notional
-    #: "what it would have cost on the API" figure, not money charged.
-    notional: bool = False
-
-    #: The session's date — the moment we are trying to price.
-    as_of: str | None = None
-    #: When the rate used was first observed. If this is *after* ``as_of``, the
-    #: rate is being applied to a period it was never verified for.
-    rate_observed_at: str | None = None
-    #: True when ``as_of`` predates everything Modelly has recorded, so today's
-    #: rate is being assumed to have held then. The single largest source of
-    #: error in a historical total, and the reason it is surfaced rather than
-    #: buried.
-    assumed_current_rate: bool = False
-
-
-class PricingCatalog:
-    """Cache-first pricing, backed by Modelly."""
-
-    def __init__(
-        self,
-        cache_path: Path,
-        client: ModellyClient | None = None,
-        allow_network: bool = True,
-    ) -> None:
-        self.cache_path = cache_path
-        self.client = client or ModellyClient()
-        self.allow_network = allow_network
-        self._models: dict[str, ModelPricing] = {}
-        self._misses: set[str] = set()
-        self._meta: dict[str, Any] = {}
-        self._horizon_cache: str | None = None
-        self._load()
-
-    # ------------------------------------------------------------------ #
-    # Cache I/O
-    # ------------------------------------------------------------------ #
-
-    def _load(self) -> None:
-        try:
-            raw = json.loads(self.cache_path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            return
-        if raw.get("version") != CACHE_VERSION:
-            return
-        self._meta = raw.get("meta") or {}
-        for key, value in (raw.get("models") or {}).items():
-            if isinstance(value, dict):
-                self._models[key] = ModelPricing.from_json(value)
-
-    def save(self) -> None:
-        self.cache_path.parent.mkdir(parents=True, exist_ok=True)
-        payload = {
-            "version": CACHE_VERSION,
-            "meta": {
-                **self._meta,
-                "updated_at": datetime.now(timezone.utc)
-                .replace(microsecond=0)
-                .isoformat(),
-                "note": (
-                    "Cached from the Modelly API (127.0.0.1:47113). Prices are "
-                    "nano-USD per 1M tokens; null means the tier does not exist, "
-                    "0 means free. Refresh with: uv run python -m "
-                    "ccsweb.pricing.sync"
-                ),
-            },
-            "models": {k: v.to_json() for k, v in self._models.items()},
-        }
-        temp = self.cache_path.with_suffix(".json.tmp")
-        temp.write_text(json.dumps(payload, indent=2), encoding="utf-8")
-        temp.replace(self.cache_path)
+    def __post_init__(self) -> None:
+        self._found: dict[tuple[str, str], list[Rate]] = {}
+        # LiteLLM keys are "model" or "prefix/model"; index lab entries by bare name.
+        self._ll_lab: dict[str, str] = {}
+        for key in self.litellm:
+            prefix, _, name = key.rpartition("/")
+            if not prefix:
+                self._ll_lab.setdefault(key.lower(), key)
+            elif prefix.split("/")[0] in _LAB_PREFIXES:
+                self._ll_lab.setdefault(name.lower(), key)
 
     @property
-    def cached_model_count(self) -> int:
-        return len(self._models)
+    def version(self) -> str:
+        return max(self.dates.values(), default="none")
 
     @property
-    def updated_at(self) -> str | None:
-        return self._meta.get("updated_at")
+    def empty(self) -> bool:
+        return not self.models_dev and not self.litellm
 
-    # ------------------------------------------------------------------ #
-    # Lookup
-    # ------------------------------------------------------------------ #
+    def _md(self, provider: str, name: str) -> Rate | None:
+        models = (self.models_dev.get(provider) or {}).get("models") or {}
+        entry = models.get(name)
+        return _from_models_dev(entry.get("cost"), f"models.dev {provider}") if entry else None
 
-    def lookup(self, model: str) -> tuple[ModelPricing | None, str]:
-        """Find a model, returning it with the basis it came from."""
-        if not model:
-            return None, "unpriced"
+    def _ll(self, key: str | None) -> Rate | None:
+        entry = self.litellm.get(key) if key else None
+        return _from_litellm(entry, f"LiteLLM {key}") if entry else None
 
-        key = model.lower()
-        if key in self._models:
-            return self._models[key], "cache"
-        if key in self._misses or not self.allow_network:
-            return None, "unpriced"
+    def rates(self, model: str, provider: str | None) -> list[Rate]:
+        """Candidate prices for a request, best first."""
+        key = (model, (provider or "").lower())
+        if key not in self._found:
+            self._found[key] = self._search(model, provider)
+        return self._found[key]
 
-        try:
-            found = self.client.model(model)
-        except ModellyUnavailable:
-            # Do not record a miss: Modelly being closed is not evidence that
-            # the model is unknown, and caching that would poison the cache.
-            return None, "unpriced"
-
-        if found is None:
-            self._misses.add(key)
-            return None, "unpriced"
-
-        # Index under every alias so the next lookup hits regardless of which
-        # identifier the session recorded.
-        self._models[key] = found
-        for alias in [found.model_id, *found.aliases]:
-            if alias:
-                self._models[alias.lower()] = found
-        return found, "modelly"
-
-    def cost(
-        self,
-        usage: Usage,
-        model: str,
-        provider: str | None = None,
-        as_of: str | None = None,
-    ) -> CostBreakdown:
-        """Price one usage record as of the date it happened.
-
-        ``as_of`` should be the session's timestamp. Prices move: a model that
-        is $0.30/M today may have been $0.60 in April, and a free promo that
-        ran in spring may have ended before a session that used it. Pricing
-        historical usage at today's rates is an assumption, and this records
-        whether that assumption is being made.
-
-        Modelly answers ``as_of`` properly through its bitemporal schema, but
-        only back to when collection started. Before that horizon the honest
-        answer is "today's rate, assumed" — flagged via
-        ``assumed_current_rate`` — not a confident number.
-        """
-        pricing, basis = self.lookup(model)
-        horizon = self._horizon()
-        assumed = bool(as_of and horizon and as_of < horizon)
-
-        if pricing is None and _is_free_variant(model):
-            # OpenCode's free promos are named `<model>-free`, consistently
-            # across all seven Zen carries. When the catalog has no entry but
-            # the name asserts free, take the name at its word — $0.
-            #
-            # Note what is NOT done here: resolving `<model>-free` to `<model>`
-            # and using that price. The suffix is the meaningful part —
-            # `deepseek-v4-flash` is $0.14/M while `deepseek-v4-flash-free` is
-            # $0 — so stripping it would bill free tokens at the paid rate.
-            #
-            # Flagged `inferred-free` rather than `cache`/`modelly` so the UI
-            # can mark it as a guess from a naming convention, not a source.
-            #
-            # The inference is about *now*. Free promos are all "limited time",
-            # so a session that ran before the promo started — or after it
-            # ended — was not necessarily free. `assumed_current_rate` carries
-            # that caveat rather than dropping it.
-            return CostBreakdown(
-                model=model,
-                basis="inferred-free",
-                as_of=as_of,
-                assumed_current_rate=assumed or horizon is None,
-            )
-
-        if pricing is None:
-            return CostBreakdown(
-                model=model or "unknown", basis="unpriced", as_of=as_of
-            )
-
-        hints = PROVIDER_TO_PLANS.get(provider or "", [])
-        seller = pricing.seller_for([*hints, provider or ""])
-        if seller is None:
-            return CostBreakdown(model=model, basis="unpriced")
-
-        # Tier is chosen by the prompt size, since long-context bands can
-        # double the rate.
-        tier = seller.tier_for(usage.input_tokens + usage.cached_tokens)
-        if tier is None:
-            return CostBreakdown(model=model, basis="unpriced")
-
-        input_usd = _rate(tier.input_nano, usage.input_tokens)
-        # Thinking tokens bill as output everywhere we support.
-        output_usd = _rate(tier.output_nano, usage.output_tokens + usage.thinking_tokens)
-        cached_usd = _rate(tier.cached_read_nano, usage.cached_tokens)
-
-        return CostBreakdown(
-            input_usd=input_usd,
-            output_usd=output_usd,
-            cached_usd=cached_usd,
-            total_usd=input_usd + output_usd + cached_usd,
-            model=pricing.model_id or model,
-            plan_id=seller.plan_id,
-            plan_name=seller.plan_name,
-            basis=basis,
-            as_of=as_of,
-            rate_observed_at=seller.valid_from or seller.observed_at,
-            assumed_current_rate=assumed,
-        )
-
-    def _horizon(self) -> str | None:
-        """Earliest date any cached rate was known to hold.
-
-        Anything before this cannot be priced from evidence. Computed from the
-        cache so it costs nothing on the hot path.
-        """
-        if self._horizon_cache is not None:
-            return self._horizon_cache or None
-        dates = [
-            s.valid_from or s.observed_at
-            for pricing in self._models.values()
-            for s in pricing.sellers
-            if s.valid_from or s.observed_at
-        ]
-        self._horizon_cache = min(dates) if dates else ""
-        return self._horizon_cache or None
+    def _search(self, model: str, provider: str | None) -> list[Rate]:
+        result: list[Rate] = []
+        spellings = names(model)
+        manual = overrides().get("models", {})
+        result += [_from_override(manual[n]) for n in spellings if n in manual]
+        gateway = GATEWAYS.get((provider or "").lower())
+        if gateway:
+            for name in spellings:
+                result += filter(None, (self._md(gateway[0], name),))
+                if gateway[1]:
+                    result += filter(None, (self._ll(f"{gateway[1]}/{name}"),))
+        lab = lab_of(provider)
+        labs = [lab] if lab else list(LABS)
+        for name in spellings:
+            result += filter(None, (self._ll(self._ll_lab.get(name)),))
+            result += filter(None, (self._md(each, name) for each in labs))
+        return result
 
 
-#: OpenCode names its free promotions `<model>-free`. Seen on all seven Zen
-#: free models: big-pickle aside, every one is `<base>-free`.
-_FREE_SUFFIXES = ("-free",)
-
-
-def _is_free_variant(model: str) -> bool:
-    return bool(model) and model.strip().lower().endswith(_FREE_SUFFIXES)
-
-
-def _rate(nano_per_million: int | None, tokens: int) -> float:
-    """Convert a nano-USD-per-1M rate into dollars for ``tokens``.
-
-    ``None`` means the tier does not exist, so the component is skipped
-    entirely rather than counted as zero — see the Modelly docs on null vs 0.
-    """
-    if nano_per_million is None or tokens <= 0:
+def price_with(
+    catalog: PriceCatalog, model: str | None, provider: str | None, usage: Usage, tiered: bool
+) -> float | None:
+    if not model:
+        return None
+    for rate in catalog.rates(model, provider):
+        cost = rate.price(usage, tiered)
+        if cost is not None:
+            return cost
+    if is_free(model):
         return 0.0
-    return (tokens / TOKENS_PER_UNIT) * (nano_per_million / NANO_PER_USD)
+    # Retired models drop out of the lists; the last copy that had them still knows.
+    for older in catalog.older() if catalog.older else ():
+        for rate in older.rates(model, provider):
+            cost = rate.price(usage, tiered)
+            if cost is not None:
+                return cost
+    return None
+
+
+# ---------------------------------------------------------------------------
+# Dated copies on disk
+
+
+class PriceStore:
+    """``<root>/<list>/<YYYY-MM-DD>.json.zst``, one file per date the list changed."""
+
+    def __init__(self, root: Path) -> None:
+        self.root = root
+        self._older: dict[str, PriceCatalog] = {}
+
+    def _copies(self, name: str) -> list[Path]:
+        folder = self.root / name
+        return sorted(folder.glob("*.json.zst"), reverse=True) if folder.is_dir() else []
+
+    @staticmethod
+    def _read(path: Path) -> dict:
+        with path.open("rb") as handle:
+            data = zstandard.ZstdDecompressor().stream_reader(handle).read()
+        return json.loads(data)
+
+    def load(self) -> PriceCatalog:
+        """The newest copy of each list (empty if never downloaded)."""
+        data, dates = {}, {}
+        for name in LISTS:
+            copies = self._copies(name)
+            data[name] = self._read(copies[0]) if copies else {}
+            if copies:
+                dates[name] = copies[0].name.split(".")[0]
+        return PriceCatalog(data["models.dev"], data["litellm"], dates, older=self._older_catalogs)
+
+    def _older_catalogs(self) -> Iterator[PriceCatalog]:
+        """Earlier copies, newest first; each is read once and kept."""
+        models_dev, litellm = self._copies("models.dev")[1:], self._copies("litellm")[1:]
+        for index in range(max(len(models_dev), len(litellm))):
+            key = f"{index}"
+            if key not in self._older:
+                md = self._read(models_dev[index]) if index < len(models_dev) else {}
+                ll = self._read(litellm[index]) if index < len(litellm) else {}
+                self._older[key] = PriceCatalog(md, ll)
+            yield self._older[key]
+
+    def age_hours(self) -> float | None:
+        stamps = [c[0].stat().st_mtime for c in map(self._copies, LISTS) if c]
+        if len(stamps) < len(LISTS):
+            return None
+        return (datetime.now(UTC).timestamp() - min(stamps)) / 3600
+
+    def download(self, timeout: float = 60) -> bool:
+        """Fetch both lists; returns True if either changed. Failures keep the last copy."""
+        changed = False
+        today = datetime.now(UTC).date().isoformat()
+        for name, url in LISTS.items():
+            try:
+                request = urllib.request.Request(url, headers={"User-Agent": "ccs-price-sync"})
+                with urllib.request.urlopen(request, timeout=timeout) as response:
+                    body = response.read()
+                json.loads(body)  # refuse to store a broken download
+            except (OSError, ValueError) as exc:
+                logger.warning("Could not download the %s price list: %s", name, exc)
+                continue
+            copies = self._copies(name)
+            if copies and _digest(self._read(copies[0])) == _digest(json.loads(body)):
+                copies[0].touch()  # unchanged; mark it as checked today
+                continue
+            target = self.root / name / f"{today}.json.zst"
+            target.parent.mkdir(parents=True, exist_ok=True)
+            temp = target.with_suffix(".tmp")
+            temp.write_bytes(zstandard.ZstdCompressor(level=10).compress(body))
+            temp.replace(target)
+            self._older.clear()
+            changed = True
+        return changed
+
+
+def _digest(data: dict) -> str:
+    return hashlib.sha256(json.dumps(data, sort_keys=True).encode()).hexdigest()
+
+
+class PriceSync:
+    """Keeps the price lists at most a day old, in the background."""
+
+    interval_hours = 24.0
+
+    def __init__(self, store: PriceStore) -> None:
+        self.store = store
+        self._stop = threading.Event()
+        #: Called after new prices are loaded, so costs can be recalculated.
+        self.on_change: Callable[[], None] | None = None
+
+    def start(self) -> None:
+        threading.Thread(target=self._loop, name="ccs-prices", daemon=True).start()
+
+    def stop(self) -> None:
+        self._stop.set()
+
+    def sync(self) -> bool:
+        age = self.store.age_hours()
+        if age is not None and age < self.interval_hours:
+            return False
+        if not self.store.download():
+            return False
+        set_catalog(self.store.load())
+        if self.on_change:
+            self.on_change()
+        return True
+
+    def _loop(self) -> None:
+        while not self._stop.is_set():
+            try:
+                self.sync()
+            except Exception:  # noqa: BLE001 - keep the last prices and retry later
+                logger.exception("Price sync failed")
+            self._stop.wait(3600)
+
+
+# ---------------------------------------------------------------------------
+# The catalog in use
+
+_lock = threading.Lock()
+_current: PriceCatalog | None = None
+_store: PriceStore | None = None
+
+
+def configure(root: Path) -> PriceStore:
+    """Use price lists stored under ``root`` (the app does this at startup)."""
+    global _store, _current
+    with _lock:
+        _store = PriceStore(root)
+        _current = None
+        return _store
+
+
+def catalog() -> PriceCatalog:
+    global _current
+    with _lock:
+        if _current is None:
+            _current = _store.load() if _store else PriceCatalog({}, {})
+        return _current
+
+
+def set_catalog(value: PriceCatalog) -> None:
+    global _current
+    with _lock:
+        _current = value

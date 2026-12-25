@@ -67,7 +67,7 @@ export function Accordion({
     <div className="group/row relative overflow-hidden rounded-md">
       <span
         className={cn(
-          "absolute left-0 top-0 h-full w-[2.5px]",
+          "absolute left-0 top-0 h-full w-[0.1562rem]",
           error ? "bg-destructive" : RAIL[tone],
           "opacity-70 transition-opacity ease-swift group-hover/row:opacity-100",
         )}
@@ -93,7 +93,7 @@ export function Accordion({
         <span className="min-w-0 flex-1 truncate text-sm">{label}</span>
         {meta}
         {sizeBytes != null && sizeBytes > 0 && (
-          <span className="mono shrink-0 text-xs text-muted-foreground">
+          <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
             {formatBytes(sizeBytes)}
           </span>
         )}

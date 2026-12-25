@@ -35,8 +35,11 @@ verified against real data.
 
 from __future__ import annotations
 
+from collections.abc import Iterable
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any, Iterable
+from threading import RLock
+from typing import Any
 
 from ccsweb.models import (
     Block,
@@ -57,8 +60,9 @@ from ccsweb.models import (
     Usage,
 )
 from ccsweb.sources.base import SourceAdapter
+from ccsweb.sources.clients import describe, is_automated
 from ccsweb.sources.trim import trim_tool_output
-from ccsweb.util.jsonio import iter_jsonl
+from ccsweb.util.jsonio import iter_jsonl, read_json
 from ccsweb.util.time import parse_iso
 
 _TURN_TYPES = {"user", "assistant"}
@@ -87,16 +91,53 @@ class ClaudeAdapter(SourceAdapter):
     def is_available(self) -> bool:
         return self._projects.is_dir()
 
+    def watch_paths(self) -> list[Path]:
+        return [self._projects]
+
+    def is_relevant(self, path: Path) -> bool:
+        return path.suffix in (".jsonl", ".json")
+
+    def __init__(self, root: Path | None = None) -> None:
+        super().__init__(root)
+        self._lock = RLock()
+        #: path -> ((mtime_ns, size), scan). Transcripts are append-only, so an
+        #: unchanged stamp means an unchanged scan; this keeps relisting cheap.
+        self._scans: dict[Path, tuple[tuple[int, int], _Scan | None]] = {}
+
     def _transcripts(self) -> list[Path]:
         if not self._projects.is_dir():
             return []
         return sorted(self._projects.glob("*/*.jsonl"), reverse=True)
 
+    def _subagent_transcripts(self) -> list[Path]:
+        """Delegated runs: ``<project>/<parent-session>/subagents/agent-<id>.jsonl``."""
+        if not self._projects.is_dir():
+            return []
+        return sorted(self._projects.glob("*/*/subagents/agent-*.jsonl"))
+
     def _find(self, session_id: str) -> Path | None:
-        for path in self._transcripts():
-            if path.stem == session_id:
+        if session_id.startswith("agent-"):
+            for path in self._projects.glob(f"*/*/subagents/{session_id}.jsonl"):
                 return path
+            return None
+        for path in self._projects.glob(f"*/{session_id}.jsonl"):
+            return path
         return None
+
+    def _cached_scan(self, path: Path) -> _Scan | None:
+        try:
+            stat = path.stat()
+        except OSError:
+            return None
+        stamp = (stat.st_mtime_ns, stat.st_size)
+        cached = self._scans.get(path)
+        if cached and cached[0] == stamp:
+            return cached[1]
+        scan = _scan(path)
+        if scan is not None:
+            scan.modified_at = datetime.fromtimestamp(stat.st_mtime, tz=UTC).replace(tzinfo=None)
+        self._scans[path] = stamp, scan
+        return scan
 
     # ------------------------------------------------------------------ #
 
@@ -109,12 +150,42 @@ class ClaudeAdapter(SourceAdapter):
         963-1294 turns, all sharing the same first-message uuid and each a
         near-prefix of the next. Transcripts are grouped by that root uuid and
         only the longest is listed; the rest are attached as forks.
+
+        Delegated runs live in a ``subagents`` folder beside their parent and are
+        returned as subagent sessions so they attach to the chat that spawned them.
         """
+        with self._lock:
+            return self._list()
+
+    def _list(self) -> list[SessionSummary]:
+        transcripts = self._transcripts()
+        subagents = self._subagent_transcripts()
+        live = set(transcripts) | set(subagents)
+        self._scans = {p: v for p, v in self._scans.items() if p in live}
+
         scans: list[tuple[str, _Scan]] = []
-        for path in self._transcripts():
-            scan = _scan(path)
+        for path in transcripts:
+            scan = self._cached_scan(path)
             if scan is not None:
                 scans.append((str(path), scan))
+
+        children: dict[str, list[SessionSummary]] = {}
+        for path in subagents:
+            scan = self._cached_scan(path)
+            if scan is None:
+                continue
+            parent = path.parent.parent.name
+            summary = self._summary(path, scan)
+            meta = read_json(path.with_name(path.stem + ".meta.json")) or {}
+            if isinstance(meta, dict):
+                description = str(meta.get("description") or "").strip()
+                if description:
+                    summary.title = description
+                if meta.get("finished") and summary.run_status == "running":
+                    summary.run_status = "idle"
+            summary.is_subagent = True
+            summary.parent_session_id = parent
+            children.setdefault(parent, []).append(summary)
 
         lineages: dict[str, list[tuple[str, _Scan]]] = {}
         for path_str, scan in scans:
@@ -128,20 +199,22 @@ class ClaudeAdapter(SourceAdapter):
             primary_path, primary = members[0]
             primary_id = Path(primary_path).stem
 
-            sessions.append(
-                self._summary(Path(primary_path), primary, fork_count=len(members) - 1)
-            )
+            summary = self._summary(Path(primary_path), primary, fork_count=len(members) - 1)
+            sessions.append(summary)
             for fork_path, fork_scan in members[1:]:
-                summary = self._summary(Path(fork_path), fork_scan)
-                summary.is_fork = True
-                summary.fork_of = primary_id
-                sessions.append(summary)
+                fork = self._summary(Path(fork_path), fork_scan)
+                fork.is_fork = True
+                fork.fork_of = primary_id
+                sessions.append(fork)
 
+        by_id = {s.id: s for s in sessions}
+        for parent, runs in children.items():
+            if parent in by_id:
+                by_id[parent].subagent_count = len(runs)
+            sessions.extend(runs)
         return sessions
 
-    def _summary(
-        self, path: Path, scan: "_Scan", fork_count: int = 0
-    ) -> SessionSummary:
+    def _summary(self, path: Path, scan: _Scan, fork_count: int = 0) -> SessionSummary:
         return SessionSummary(
             id=path.stem,
             source=self.source_id,
@@ -156,7 +229,15 @@ class ClaudeAdapter(SourceAdapter):
             usage=scan.usage,
             is_subagent=False,
             fork_count=fork_count,
+            run_status=_run_status(scan),
+            status_updated_at=scan.last_at,
+            ending=scan.ending,
             source_path=str(path),
+            client=scan.client,
+            is_automated=is_automated(self.source_id, scan.client),
+            automation=describe(self.source_id, scan.client, scan.cwd)
+            if is_automated(self.source_id, scan.client)
+            else "",
         )
 
     def get_session(self, session_id: str) -> SessionDetail | None:
@@ -169,11 +250,21 @@ class ClaudeAdapter(SourceAdapter):
         messages = list(_build_messages(records, results))
 
         scan = _scan(path, records)
-        forks = [
-            s
-            for s in self.list_sessions()
-            if s.is_fork and s.fork_of == session_id
-        ]
+        listing = self.list_sessions()
+        forks = [s for s in listing if s.is_fork and s.fork_of == session_id]
+        own = next((s for s in listing if s.id == session_id), None)
+        subagents = [s for s in listing if s.is_subagent and s.parent_session_id == session_id]
+        # Link each Agent/Task call to the transcript it produced.
+        by_tool = {}
+        for child in subagents:
+            source = Path(child.source_path)
+            meta = read_json(source.with_name(source.stem + ".meta.json"))
+            if isinstance(meta, dict) and meta.get("toolUseId"):
+                by_tool[str(meta["toolUseId"])] = child.id
+        for message in messages:
+            for block in message.blocks:
+                if block.kind == "tool_use" and isinstance(block.detail, SubagentDetail):
+                    block.detail.child_session_id = by_tool.get(block.tool_id or "")
         # Same requestId dedupe as the scan — see _scan.
         usage = Usage()
         counted: set[str] = set()
@@ -190,7 +281,7 @@ class ClaudeAdapter(SourceAdapter):
         return SessionDetail(
             id=session_id,
             source=self.source_id,
-            title=scan.title if scan else session_id,
+            title=own.title if own else (scan.title if scan else session_id),
             project=_project_ref(path.parent, scan.cwd if scan else ""),
             cwd=scan.cwd if scan else "",
             created_at=scan.first_at if scan else None,
@@ -203,6 +294,15 @@ class ClaudeAdapter(SourceAdapter):
             source_path=str(path),
             messages=messages,
             forks=forks,
+            subagents=subagents,
+            subagent_count=len(subagents),
+            is_subagent=own.is_subagent if own else False,
+            parent_session_id=own.parent_session_id if own else None,
+            run_status=own.run_status if own else "unknown",
+            status_updated_at=own.status_updated_at if own else None,
+            client=scan.client if scan else "",
+            is_automated=own.is_automated if own else False,
+            automation=own.automation if own else "",
         )
 
 
@@ -213,8 +313,20 @@ class ClaudeAdapter(SourceAdapter):
 
 class _Scan:
     __slots__ = (
-        "title", "cwd", "turns", "user_turns", "models", "usage",
-        "first_at", "last_at", "root_uuid",
+        "title",
+        "cwd",
+        "turns",
+        "user_turns",
+        "models",
+        "usage",
+        "first_at",
+        "last_at",
+        "root_uuid",
+        "last_kind",
+        "last_stop",
+        "modified_at",
+        "client",
+        "ending",
     )
 
     def __init__(self) -> None:
@@ -229,6 +341,14 @@ class _Scan:
         self.usage = Usage()
         self.first_at = None
         self.last_at = None
+        #: Last turn's record type and the assistant's stop reason, for run status.
+        self.last_kind = ""
+        self.last_stop = ""
+        self.modified_at = None
+        #: ``entrypoint``: the app that started the session.
+        self.client = ""
+        #: How the latest turn ended, when not normally (see SessionSummary.ending).
+        self.ending = ""
 
 
 def _scan(path: Path, records: list[dict[str, Any]] | None = None) -> _Scan | None:
@@ -257,10 +377,17 @@ def _scan(path: Path, records: list[dict[str, Any]] | None = None) -> _Scan | No
         scan.turns += 1
         if kind == "user" and _is_human_prompt(record):
             scan.user_turns += 1
+            scan.ending = _prompt_ending(record)
+        elif kind == "user" and _prompt_ending(record):
+            scan.ending = "interrupted"
+        elif kind == "assistant":
+            scan.ending = _assistant_ending(record)
         if not scan.root_uuid and record.get("uuid"):
             scan.root_uuid = str(record["uuid"])
         if not scan.cwd and record.get("cwd"):
             scan.cwd = str(record["cwd"])
+        if not scan.client and record.get("entrypoint"):
+            scan.client = str(record["entrypoint"])
 
         stamp = parse_iso(record.get("timestamp"))
         if stamp:
@@ -269,6 +396,8 @@ def _scan(path: Path, records: list[dict[str, Any]] | None = None) -> _Scan | No
             scan.last_at = stamp
 
         message = record.get("message")
+        scan.last_kind = kind
+        scan.last_stop = str(message.get("stop_reason") or "") if isinstance(message, dict) else ""
         if not isinstance(message, dict):
             continue
         if model := message.get("model"):
@@ -295,6 +424,40 @@ def _scan(path: Path, records: list[dict[str, Any]] | None = None) -> _Scan | No
     return scan
 
 
+def _prompt_ending(record: dict[str, Any]) -> str:
+    """A new prompt starts a fresh turn, unless it is Claude Code's interruption marker."""
+    text = _plain_text((record.get("message") or {}).get("content"))
+    return "interrupted" if text.startswith("[Request interrupted by user") else ""
+
+
+def _assistant_ending(record: dict[str, Any]) -> str:
+    """API errors Claude Code writes as assistant records; any real reply clears them."""
+    if not record.get("isApiErrorMessage"):
+        return ""
+    if record.get("error") == "rate_limit" or record.get("apiErrorStatus") == 429:
+        return "usage_limit"
+    return "error"
+
+
+def _run_status(scan: _Scan) -> str:
+    """Claude Code records no lifecycle events, so combine the last turn with recency.
+
+    A transcript whose final assistant turn ended its response is idle. Anything
+    else (a pending tool call, a tool result or prompt awaiting a reply) is running
+    while the file is still being written, and unknown once it goes quiet.
+    """
+    finished = {"end_turn", "stop_sequence", "max_tokens", "refusal"}
+    if scan.last_kind == "assistant" and scan.last_stop in finished:
+        return "idle"
+    stamp = scan.modified_at or scan.last_at
+    if stamp is None:
+        return "unknown"
+    age = datetime.now(UTC).replace(tzinfo=None) - stamp
+    if age <= timedelta(minutes=3):
+        return "running"
+    return "idle" if age > timedelta(minutes=30) else "unknown"
+
+
 def _is_human_prompt(record: dict[str, Any]) -> bool:
     """True only for turns the person actually typed.
 
@@ -309,9 +472,7 @@ def _is_human_prompt(record: dict[str, Any]) -> bool:
     if isinstance(content, str):
         return bool(content.strip())
     if isinstance(content, list):
-        return not any(
-            isinstance(b, dict) and b.get("type") == "tool_result" for b in content
-        )
+        return not any(isinstance(b, dict) and b.get("type") == "tool_result" for b in content)
     return False
 
 
@@ -344,15 +505,11 @@ def _collect_tool_results(records: list[dict[str, Any]]) -> dict[str, Any]:
                     tool_id = block.get("tool_use_id")
                     if tool_id:
                         # Prefer the structured payload when present.
-                        results[tool_id] = record.get("toolUseResult") or block.get(
-                            "content"
-                        )
+                        results[tool_id] = record.get("toolUseResult") or block.get("content")
     return results
 
 
-def _build_messages(
-    records: list[dict[str, Any]], results: dict[str, Any]
-) -> Iterable[Message]:
+def _build_messages(records: list[dict[str, Any]], results: dict[str, Any]) -> Iterable[Message]:
     for index, record in enumerate(records):
         kind = record.get("type")
         if kind not in _TURN_TYPES:
@@ -471,9 +628,7 @@ def _build_detail(name: str, args: dict, output: str, raw: Any):
 
     if name in _SEARCH_TOOLS:
         return SearchDetail(
-            query=str(
-                args.get("pattern") or args.get("query") or args.get("url") or ""
-            ),
+            query=str(args.get("pattern") or args.get("query") or args.get("url") or ""),
             output=output,
         )
 
@@ -520,8 +675,15 @@ def _parse_usage(usage: Any) -> Usage | None:
     return Usage(
         input_tokens=int(usage.get("input_tokens") or 0),
         output_tokens=int(usage.get("output_tokens") or 0),
-        cached_tokens=int(usage.get("cache_read_input_tokens") or 0)
-        + int(usage.get("cache_creation_input_tokens") or 0),
+        cached_tokens=int(usage.get("cache_read_input_tokens") or 0),
+        cache_write_tokens=max(
+            0,
+            int(usage.get("cache_creation_input_tokens") or 0)
+            - int((usage.get("cache_creation") or {}).get("ephemeral_1h_input_tokens") or 0),
+        ),
+        cache_write_1h_tokens=int(
+            (usage.get("cache_creation") or {}).get("ephemeral_1h_input_tokens") or 0
+        ),
     )
 
 

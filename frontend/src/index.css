@@ -41,13 +41,18 @@
     --ring: 240 6% 10%;
 
     --radius: 0.5rem;
+    --sidebar: 240 6% 97%;
+    --sidebar-foreground: 240 10% 4%;
+    --sidebar-accent: 240 6% 93%;
+    --sidebar-border: 240 6% 88%;
+    --sidebar-ring: 240 6% 10%;
 
-    /* Source + tool hues (light) */
+    /* Source + tool hues (light): each lab's own brand colour */
     --c-opencode: 142 60% 30%;
-    --c-gemini: 217 78% 45%;
-    --c-kilocode: 38 85% 38%;
-    --c-codex: 172 60% 30%;
-    --c-claude: 20 85% 42%;
+    --c-gemini: 217 89% 50%;
+    --c-kilocode: 45 90% 38%;
+    --c-codex: 165 82% 30%;
+    --c-claude: 15 58% 50%;
 
     --c-user: 217 78% 45%;
     --c-assistant: 265 60% 48%;
@@ -93,13 +98,18 @@
     --border: 240 6% 16%;
     --input: 240 6% 18%;
     --ring: 240 5% 70%;
+    --sidebar: 240 8% 5.5%;
+    --sidebar-foreground: 0 0% 98%;
+    --sidebar-accent: 240 6% 12%;
+    --sidebar-border: 240 6% 16%;
+    --sidebar-ring: 240 5% 70%;
 
-    /* Source + tool hues (dark) — brighter, still not neon */
+    /* Source + tool hues (dark): brand colours, lifted to read on black */
     --c-opencode: 142 62% 58%;
-    --c-gemini: 217 85% 68%;
-    --c-kilocode: 38 90% 62%;
-    --c-codex: 172 60% 55%;
-    --c-claude: 20 90% 62%;
+    --c-gemini: 217 89% 66%;
+    --c-kilocode: 52 92% 62%;
+    --c-codex: 165 70% 50%;
+    --c-claude: 15 63% 62%;
 
     --c-user: 217 85% 68%;
     --c-assistant: 265 78% 74%;
@@ -117,6 +127,11 @@
     --user-surface: 222 26% 14%;
     --user-border: 217 40% 34%;
   }
+}
+
+@theme {
+  /* 640px at 130% scale. */
+  --breakpoint-sm: 832px;
 }
 
 @theme inline {
@@ -139,6 +154,11 @@
   --color-border: hsl(var(--border));
   --color-input: hsl(var(--input));
   --color-ring: hsl(var(--ring));
+  --color-sidebar: hsl(var(--sidebar));
+  --color-sidebar-foreground: hsl(var(--sidebar-foreground));
+  --color-sidebar-accent: hsl(var(--sidebar-accent));
+  --color-sidebar-border: hsl(var(--sidebar-border));
+  --color-sidebar-ring: hsl(var(--sidebar-ring));
 
   --color-opencode: hsl(var(--c-opencode));
   --color-gemini: hsl(var(--c-gemini));
@@ -160,15 +180,15 @@
   --color-user-border: hsl(var(--user-border));
 
   --radius-lg: var(--radius);
-  --radius-md: calc(var(--radius) - 2px);
-  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 0.125rem);
+  --radius-sm: calc(var(--radius) - 0.25rem);
 
   /* Geist is self-hosted; the rest are system fallbacks for the first paint
      and for the case where the font files fail to load. */
-  --font-sans: "Geist Sans", ui-sans-serif, system-ui, -apple-system, "Segoe UI",
-    Roboto, sans-serif;
-  --font-mono: "Geist Mono", ui-monospace, SFMono-Regular, "SF Mono", Menlo,
-    Consolas, monospace;
+  --font-sans:
+    "Geist Sans", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto,
+    sans-serif;
+  --font-mono: var(--font-sans);
 }
 
 @layer base {
@@ -176,17 +196,136 @@
     border-color: hsl(var(--border));
   }
 
+  /*
+   * The whole UI is drawn at 130%: that is the size it was tuned at in the
+   * browser, so it is the app's 100%. Every size is in rem, so the root font
+   * size scales everything at once. (This replaced CSS zoom, which broke
+   * Floating UI placement and JS measurement.) Media queries measure the real
+   * viewport in initial-value rems, so breakpoints are written pre-multiplied
+   * (see lib/uiScale.ts).
+   */
+  html {
+    font-size: calc(100% * var(--ui-scale, 1.3));
+  }
+
+  /*
+   * Lucide icons take a pixel `size`; draw them in rem so they follow the
+   * scale like everything else.
+   */
+  svg.lucide[width="8"] {
+    width: 0.5rem;
+    height: 0.5rem;
+  }
+  svg.lucide[width="9"] {
+    width: 0.5625rem;
+    height: 0.5625rem;
+  }
+  svg.lucide[width="10"] {
+    width: 0.625rem;
+    height: 0.625rem;
+  }
+  svg.lucide[width="11"] {
+    width: 0.6875rem;
+    height: 0.6875rem;
+  }
+  svg.lucide[width="12"] {
+    width: 0.75rem;
+    height: 0.75rem;
+  }
+  svg.lucide[width="13"] {
+    width: 0.8125rem;
+    height: 0.8125rem;
+  }
+  svg.lucide[width="14"] {
+    width: 0.875rem;
+    height: 0.875rem;
+  }
+  svg.lucide[width="15"] {
+    width: 0.9375rem;
+    height: 0.9375rem;
+  }
+  svg.lucide[width="16"] {
+    width: 1rem;
+    height: 1rem;
+  }
+  svg.lucide[width="17"] {
+    width: 1.0625rem;
+    height: 1.0625rem;
+  }
+  svg.lucide[width="18"] {
+    width: 1.125rem;
+    height: 1.125rem;
+  }
+  svg.lucide[width="19"] {
+    width: 1.1875rem;
+    height: 1.1875rem;
+  }
+  svg.lucide[width="20"] {
+    width: 1.25rem;
+    height: 1.25rem;
+  }
+  svg.lucide[width="21"] {
+    width: 1.3125rem;
+    height: 1.3125rem;
+  }
+  svg.lucide[width="22"] {
+    width: 1.375rem;
+    height: 1.375rem;
+  }
+  svg.lucide[width="23"] {
+    width: 1.4375rem;
+    height: 1.4375rem;
+  }
+  svg.lucide[width="24"] {
+    width: 1.5rem;
+    height: 1.5rem;
+  }
+  svg.lucide[width="25"] {
+    width: 1.5625rem;
+    height: 1.5625rem;
+  }
+  svg.lucide[width="26"] {
+    width: 1.625rem;
+    height: 1.625rem;
+  }
+  svg.lucide[width="27"] {
+    width: 1.6875rem;
+    height: 1.6875rem;
+  }
+  svg.lucide[width="28"] {
+    width: 1.75rem;
+    height: 1.75rem;
+  }
+  svg.lucide[width="29"] {
+    width: 1.8125rem;
+    height: 1.8125rem;
+  }
+  svg.lucide[width="30"] {
+    width: 1.875rem;
+    height: 1.875rem;
+  }
+  svg.lucide[width="31"] {
+    width: 1.9375rem;
+    height: 1.9375rem;
+  }
+  svg.lucide[width="32"] {
+    width: 2rem;
+    height: 2rem;
+  }
+
   html,
   body,
   #root {
     height: 100%;
+    min-width: 0;
+    overflow: hidden;
   }
 
   body {
     background: hsl(var(--background));
     color: hsl(var(--foreground));
     font-family: var(--font-sans);
-    font-size: 15px;
+    font-size: 0.875rem;
     -webkit-font-smoothing: antialiased;
     text-rendering: optimizeLegibility;
   }
@@ -199,14 +338,36 @@
 
   .label-caps {
     font-weight: 700;
-    font-size: 11px;
+    font-size: 0.6875rem;
     letter-spacing: 0.07em;
     text-transform: uppercase;
   }
 
-  .mono {
-    font-family: var(--font-mono);
-    font-variant-numeric: tabular-nums;
+  pre,
+  code,
+  kbd,
+  samp {
+    font-family: var(--font-sans);
+  }
+
+  .transcript {
+    container-type: inline-size;
+    container-name: transcript;
+  }
+  .prose-body {
+    font-size: 0.8125rem;
+    line-height: 1.6;
+    overflow-wrap: anywhere;
+  }
+  .prose-body pre {
+    overflow-wrap: normal;
+  }
+  details[open] .details-chevron {
+    transform: rotate(90deg);
+  }
+
+  .resize-handle[data-separator="active"] {
+    background: hsl(var(--ring) / 0.6);
   }
 
   ::selection {
@@ -218,12 +379,12 @@
     scrollbar-color: hsl(var(--border)) transparent;
   }
   *::-webkit-scrollbar {
-    width: 10px;
-    height: 10px;
+    width: 0.625rem;
+    height: 0.625rem;
   }
   *::-webkit-scrollbar-thumb {
     background: hsl(var(--border));
-    border-radius: 6px;
+    border-radius: 0.375rem;
     border: 2px solid transparent;
     background-clip: content-box;
   }
@@ -233,6 +394,84 @@
   }
   *::-webkit-scrollbar-track {
     background: transparent;
+  }
+}
+
+.markdown-table-scroll {
+  --table-border: color-mix(
+    in srgb,
+    hsl(var(--border)) 75%,
+    hsl(var(--muted-foreground)) 25%
+  );
+  max-width: 100%;
+  min-width: 0;
+  overflow-x: auto;
+  border: 1px solid var(--table-border);
+  border-radius: var(--radius);
+  background: hsl(var(--card));
+}
+.markdown-table-scroll:focus-visible {
+  outline: 2px solid hsl(var(--ring));
+  outline-offset: 2px;
+}
+/* Tables read like T3 Code's: tight rows, a slightly smaller face, columns
+   as wide as their content needs rather than a fixed minimum each. */
+.markdown-table {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: 0.92em;
+  line-height: 1.45;
+}
+.markdown-table th,
+.markdown-table td {
+  min-width: 4rem;
+  padding: 0.3125rem 0.625rem;
+  text-align: left;
+  vertical-align: top;
+  overflow-wrap: break-word;
+}
+.markdown-table th {
+  background: hsl(var(--muted) / 0.5);
+  font-weight: 600;
+  white-space: nowrap;
+}
+.markdown-table td {
+  color: hsl(var(--foreground) / 0.85);
+}
+.markdown-table tr > :not(:last-child) {
+  border-right: 1px solid var(--table-border);
+}
+.markdown-table tbody tr > * {
+  border-top: 1px solid var(--table-border);
+}
+
+@container transcript (min-width: 40.625rem) {
+  .prose-body {
+    font-size: 0.875rem;
+  }
+  .message-user {
+    margin: 1.25rem 1.5rem;
+    padding: 1rem 1.25rem;
+  }
+  .message-agent {
+    margin-left: 1.5rem;
+    margin-right: 1.5rem;
+    padding-left: 1.25rem;
+  }
+}
+@container transcript (max-width: 27.5rem) {
+  .message-user {
+    margin: 0.75rem 0.625rem;
+    padding: 0.75rem;
+  }
+  .message-agent {
+    margin-left: 0.625rem;
+    margin-right: 0.625rem;
+    padding-left: 0.75rem;
+  }
+  .message-model {
+    display: none;
   }
 }
 
@@ -246,7 +485,7 @@
 @keyframes slide-up-fade {
   from {
     opacity: 0;
-    transform: translateY(4px);
+    transform: translateY(0.25rem);
   }
   to {
     opacity: 1;
@@ -257,7 +496,7 @@
 @keyframes slide-in-right {
   from {
     opacity: 0;
-    transform: translateX(12px);
+    transform: translateX(0.75rem);
   }
   to {
     opacity: 1;
@@ -270,4 +509,116 @@
 }
 .animate-slide-in-right {
   animation: slide-in-right 0.22s cubic-bezier(0.32, 0.72, 0, 1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+.run-spinner[data-animate="true"] {
+  animation: ccs-running 1.6s steps(8, end) infinite;
+}
+
+@keyframes ccs-running {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+:root[data-ccs-paused="true"] .run-spinner {
+  animation: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .run-spinner[data-animate="true"] {
+    animation: none;
+  }
+}
+
+/*
+ * Long transcripts: the browser skips layout and paint for message bodies that
+ * are off screen, so a 2,000-turn chat scrolls like a short one. Headers stay
+ * outside the containment so their menus can overflow, and browser find still
+ * searches the skipped content.
+ */
+.message-body {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 10rem;
+}
+
+
+/* A running turn: one quiet pulse, paused with the page. */
+.ccs-working-dot {
+  width: 0.4375rem;
+  height: 0.4375rem;
+  flex-shrink: 0;
+  border-radius: 9999px;
+  background: hsl(var(--primary));
+  animation: ccs-pulse 1.6s ease-in-out infinite;
+}
+
+@keyframes ccs-pulse {
+  50% {
+    opacity: 0.35;
+  }
+}
+
+:root[data-ccs-paused="true"] .ccs-working-dot {
+  animation: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ccs-working-dot {
+    animation: none;
+  }
+}
+
+/*
+ * Chart colours (dataviz reference palette, validated for both surfaces with
+ * validate_palette.js). Slots are assigned by the server in a fixed order, so
+ * a series keeps its colour across ranges and filters. Light-mode slots 2–5
+ * sit under 3:1 on white, so every chart also has a table view.
+ */
+:root {
+  --series-1: #257de0;
+  --series-2: #f47230;
+  --series-3: #00b894;
+  --series-4: #f2a600;
+  --series-5: #ee7fac;
+  --series-6: #008a17;
+  --series-7: #6a4ce2;
+  --series-8: #ec4647;
+  --search-hit: #fde68a;
+  --chart-grid: #e7e7e7;
+  --chart-axis: #c2c2c2;
+  /* Sequential blue, near-zero closest to the surface. */
+  --seq-0: hsl(var(--muted));
+  --seq-1: #b6d5f8;
+  --seq-2: #84b9f3;
+  --seq-3: #519ced;
+  --seq-4: #2370cd;
+  --seq-5: #0f4a96;
+}
+.dark {
+  --series-1: #338ced;
+  --series-2: #e76624;
+  --series-3: #00a888;
+  --series-4: #d28e05;
+  --series-5: #e24d8b;
+  --series-6: #0aac23;
+  --series-7: #9887ef;
+  --series-8: #eb6263;
+  --search-hit: #6b5310;
+  --chart-grid: #303030;
+  --chart-axis: #474747;
+  --seq-0: hsl(var(--muted));
+  --seq-1: #0e3d7e;
+  --seq-2: #1757ac;
+  --seq-3: #2370cd;
+  --seq-4: #338ced;
+  --seq-5: #84b9f3;
 }

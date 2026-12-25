@@ -26,16 +26,26 @@ export function formatDuration(ms: number | null): string | null {
 }
 
 /** Absolute time — the user asked to see exactly when things were sent. */
+export function parseTimestamp(iso: string): Date {
+  // Older backups used naive UTC; current API responses explicitly end in Z.
+  const value = iso.trim();
+  return new Date(/(?:Z|[+-]\d{2}:?\d{2})$/i.test(value) ? value : `${value}Z`);
+}
+
 export function formatTime(iso: string | null): string {
   if (!iso) return "";
-  const date = new Date(iso);
+  const date = parseTimestamp(iso);
   if (Number.isNaN(date.getTime())) return "";
-  return date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+  return date.toLocaleTimeString([], {
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+  });
 }
 
 export function formatDateTime(iso: string | null): string {
   if (!iso) return "";
-  const date = new Date(iso);
+  const date = parseTimestamp(iso);
   if (Number.isNaN(date.getTime())) return "";
   return date.toLocaleString([], {
     year: "numeric",
@@ -43,13 +53,16 @@ export function formatDateTime(iso: string | null): string {
     day: "numeric",
     hour: "2-digit",
     minute: "2-digit",
+    timeZoneName: "short",
   });
 }
 
 export function formatRelative(iso: string | null): string {
   if (!iso) return "";
-  const date = new Date(iso);
+  const date = parseTimestamp(iso);
+  if (Number.isNaN(date.getTime())) return "";
   const seconds = (Date.now() - date.getTime()) / 1000;
+  if (seconds < -60) return formatDateTime(iso);
   if (seconds < 60) return "just now";
   if (seconds < 3600) return `${Math.floor(seconds / 60)}m ago`;
   if (seconds < 86400) return `${Math.floor(seconds / 3600)}h ago`;
@@ -57,6 +70,64 @@ export function formatRelative(iso: string | null): string {
   return date.toLocaleDateString([], { month: "short", day: "numeric" });
 }
 
+/** Compact relative time for dense lists: "now", "5m", "3h", "2d", "Dec 4". */
+export function formatShortRelative(iso: string | null): string {
+  if (!iso) return "";
+  const date = parseTimestamp(iso);
+  if (Number.isNaN(date.getTime())) return "";
+  const seconds = (Date.now() - date.getTime()) / 1000;
+  if (seconds < 60) return "now";
+  if (seconds < 3600) return `${Math.floor(seconds / 60)}m`;
+  if (seconds < 86400) return `${Math.floor(seconds / 3600)}h`;
+  if (seconds < 604800) return `${Math.floor(seconds / 86400)}d`;
+  const sameYear = date.getFullYear() === new Date().getFullYear();
+  return date.toLocaleDateString([], {
+    month: "short",
+    day: "numeric",
+    ...(sameYear ? {} : { year: "2-digit" }),
+  });
+}
+
+/** Calendar bucket for history headings, in the viewer's local time. */
+export function dateGroup(iso: string | null, now = new Date()): string {
+  if (!iso) return "Undated";
+  const date = parseTimestamp(iso);
+  if (Number.isNaN(date.getTime())) return "Undated";
+  const startOfToday = new Date(
+    now.getFullYear(),
+    now.getMonth(),
+    now.getDate(),
+  );
+  const day = 86_400_000;
+  const delta = startOfToday.getTime() - date.getTime();
+  if (delta <= 0) return "Today";
+  if (delta <= day) return "Yesterday";
+  if (delta <= 6 * day) return "Previous 7 days";
+  if (delta <= 29 * day) return "Previous 30 days";
+  return date.toLocaleDateString([], {
+    month: "long",
+    ...(date.getFullYear() === now.getFullYear() ? {} : { year: "numeric" }),
+  });
+}
+
 export function cn(...classes: (string | false | null | undefined)[]): string {
   return classes.filter(Boolean).join(" ");
+}
+
+/**
+ * A moment, as short as it can be while staying exact to the minute:
+ * "7:14 pm" today, "23 Dec, 7:14 pm" this year, "23 Dec 2025, 7:14 pm" before.
+ */
+export function formatWhen(iso: string | null, now = new Date()): string {
+  if (!iso) return "";
+  const date = parseTimestamp(iso);
+  if (Number.isNaN(date.getTime())) return "";
+  const time = date.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  if (date.toDateString() === now.toDateString()) return time;
+  const day = date.toLocaleDateString([], {
+    day: "numeric",
+    month: "short",
+    ...(date.getFullYear() === now.getFullYear() ? {} : { year: "numeric" }),
+  });
+  return `${day}, ${time}`;
 }

@@ -27,7 +27,6 @@ import json
 import re
 from typing import Any
 
-from ccsweb.sources.trim import trim_tool_output
 from ccsweb.models import (
     Block,
     CommandDetail,
@@ -42,6 +41,7 @@ from ccsweb.models import (
     ToolUseBlock,
     Usage,
 )
+from ccsweb.sources.trim import trim_tool_output
 
 #: opencode prefixes a task tool's output with the child session id.
 TASK_ID_RE = re.compile(r"^task_id:\s*(?P<sid>\S+)")
@@ -96,6 +96,7 @@ def parse_step_finish(part: dict[str, Any]) -> tuple[Usage | None, float | None]
         output_tokens=int(tokens.get("output") or 0),
         thinking_tokens=int(tokens.get("reasoning") or 0),
         cached_tokens=int((cache or {}).get("read") or 0),
+        cache_write_tokens=int((cache or {}).get("write") or 0),
         cost_usd=float(cost) if isinstance(cost, (int, float)) else None,
     )
     return usage, usage.cost_usd
@@ -106,7 +107,9 @@ def parse_tool(part: dict[str, Any]) -> ToolUseBlock:
     name = str(part.get("tool") or "unknown")
     state = part.get("state") if isinstance(part.get("state"), dict) else {}
     raw_status = str(state.get("status") or "completed")
-    status = raw_status if raw_status in {"pending", "running", "completed", "error"} else "completed"
+    status = (
+        raw_status if raw_status in {"pending", "running", "completed", "error"} else "completed"
+    )
     args = state.get("input") if isinstance(state.get("input"), dict) else {}
     output = state.get("output")
     output_text = output if isinstance(output, str) else json.dumps(output) if output else ""

@@ -26,7 +26,6 @@ call.
 
 from __future__ import annotations
 
-import json
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -69,6 +68,9 @@ class GeminiAdapter(SourceAdapter):
     @property
     def _tmp(self) -> Path:
         return self.root / "tmp"
+
+    def watch_paths(self) -> list[Path]:
+        return [self._tmp]
 
     # ------------------------------------------------------------------ #
     # Discovery
@@ -116,9 +118,7 @@ class GeminiAdapter(SourceAdapter):
                     created_at=parse_iso(data.get("startTime")),
                     updated_at=parse_iso(data.get("lastUpdated")),
                     message_count=len(messages),
-                    user_message_count=sum(
-                        1 for m in messages if m.get("type") == "user"
-                    ),
+                    user_message_count=sum(1 for m in messages if m.get("type") == "user"),
                     models=sorted({m["model"] for m in messages if m.get("model")}),
                     usage=_sum_usage(messages),
                     source_path=str(path),

@@ -95,12 +95,7 @@ def _build_detail(name: str, args: dict, output: str):
 
     if name in _SEARCH_TOOLS:
         return SearchDetail(
-            query=str(
-                args.get("pattern")
-                or args.get("query")
-                or args.get("url")
-                or ""
-            ),
+            query=str(args.get("pattern") or args.get("query") or args.get("url") or ""),
             output=output,
         )
 

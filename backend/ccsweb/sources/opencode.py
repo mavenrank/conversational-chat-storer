@@ -3,11 +3,10 @@
 Storage is a single SQLite database at ``~/.local/share/opencode/opencode.db``
 with tables ``project``, ``session``, ``message`` and ``part``.
 
-The database belongs to a live agent, so it is opened with ``immutable=1``. That
-takes no locks and ignores the WAL, guaranteeing we can never block or corrupt a
-running opencode process. The tradeoff is that writes still sitting in the WAL
-are invisible until opencode checkpoints; for a history browser that is the
-right trade.
+The database belongs to a live agent, so it is opened read-only (``mode=ro``).
+In WAL mode a reader never blocks the writer, and unlike ``immutable=1`` it sees
+writes still sitting in the WAL, so a chat in progress shows up as it happens.
+If a read-only open fails (no shared-memory file yet), ``immutable=1`` is used.
 
 **Subagents.** ``session.parent_id`` marks a session as a delegated run. On the
 reference store 161 of 251 sessions were children. Listing them as ordinary
@@ -20,9 +19,9 @@ from __future__ import annotations
 
 import json
 import sqlite3
-from datetime import datetime
+from collections.abc import Iterator
 from pathlib import Path
-from typing import Any, Iterator
+from typing import Any
 
 from ccsweb.models import (
     Message,
@@ -42,8 +41,8 @@ class OpenCodeAdapter(SourceAdapter):
 
     def __init__(self, root: Path | None = None) -> None:
         super().__init__(root)
-        #: (db mtime_ns, per-session usage) — see ``_usage_index``.
-        self._usage_cache: tuple[int, dict[str, Usage]] | None = None
+        #: (file stamps, per-session usage) — see ``_usage_index``.
+        self._usage_cache: tuple[tuple[int, int], dict[str, Usage]] | None = None
 
     @staticmethod
     def default_root() -> Path:
@@ -56,9 +55,30 @@ class OpenCodeAdapter(SourceAdapter):
     def is_available(self) -> bool:
         return self._db_path.exists()
 
+    def is_relevant(self, path: Path) -> bool:
+        return path.name in ("opencode.db", "opencode.db-wal")
+
+    def _stamp(self) -> tuple[int, int]:
+        """Changes land in the WAL first, so both files date the contents."""
+        stamps = []
+        for path in (self._db_path, self._db_path.with_name("opencode.db-wal")):
+            try:
+                stat = path.stat()
+                stamps.append(stat.st_mtime_ns ^ stat.st_size)
+            except OSError:
+                stamps.append(0)
+        return stamps[0], stamps[1]
+
     def _connect(self) -> sqlite3.Connection:
+        uri = self._db_path.as_posix()
         try:
-            return sqlite3.connect(f"file:{self._db_path}?immutable=1", uri=True)
+            conn = sqlite3.connect(f"file:{uri}?mode=ro", uri=True, timeout=2)
+            conn.execute("SELECT 1 FROM sqlite_master LIMIT 1")
+            return conn
+        except sqlite3.Error:
+            pass
+        try:
+            return sqlite3.connect(f"file:{uri}?immutable=1", uri=True)
         except sqlite3.Error as exc:  # pragma: no cover - defensive
             raise AdapterError(self.source_id, f"cannot open database: {exc}") from exc
 
@@ -86,7 +106,7 @@ class OpenCodeAdapter(SourceAdapter):
 
             sessions: list[SessionSummary] = []
             for row in rows:
-                record = dict(zip(select, row))
+                record = dict(zip(select, row, strict=True))
                 if record.get("time_archived"):
                     continue
                 session_id = record["id"]
@@ -120,21 +140,15 @@ class OpenCodeAdapter(SourceAdapter):
 
         Usage lives only on those parts, so a per-session figure needs a scan of
         them. On a 457 MB store that is ~8.4k rows and about 2.5s, so the result
-        is cached against the database's mtime — sessions are immutable once
-        written, and a new write bumps the file.
+        is cached against the database and WAL stamps; any write changes one.
         """
-        try:
-            stamp = self._db_path.stat().st_mtime_ns
-        except OSError:
-            stamp = 0
+        stamp = self._stamp()
         if self._usage_cache is not None and self._usage_cache[0] == stamp:
             return self._usage_cache[1]
 
         totals: dict[str, Usage] = {}
         try:
-            rows = conn.execute(
-                "SELECT session_id, data FROM part WHERE data LIKE '%step-finish%'"
-            )
+            rows = conn.execute("SELECT session_id, data FROM part WHERE data LIKE '%step-finish%'")
         except sqlite3.Error:
             return {}
 
@@ -166,7 +180,7 @@ class OpenCodeAdapter(SourceAdapter):
             ).fetchone()
             if row is None:
                 return None
-            record = dict(zip(select, row))
+            record = dict(zip(select, row, strict=True))
 
             messages = list(self._iter_messages(conn, session_id))
             total_usage = Usage()
@@ -203,9 +217,7 @@ class OpenCodeAdapter(SourceAdapter):
 
     # ------------------------------------------------------------------ #
 
-    def _iter_messages(
-        self, conn: sqlite3.Connection, session_id: str
-    ) -> Iterator[Message]:
+    def _iter_messages(self, conn: sqlite3.Connection, session_id: str) -> Iterator[Message]:
         rows = conn.execute(
             "SELECT id, time_created, time_updated, data FROM message "
             "WHERE session_id = ? ORDER BY time_created ASC",
@@ -306,8 +318,7 @@ def _child_counts(conn: sqlite3.Connection) -> dict[str, int]:
     return {
         row[0]: row[1]
         for row in conn.execute(
-            "SELECT parent_id, COUNT(*) FROM session "
-            "WHERE parent_id IS NOT NULL GROUP BY parent_id"
+            "SELECT parent_id, COUNT(*) FROM session WHERE parent_id IS NOT NULL GROUP BY parent_id"
         )
     }
 
@@ -340,7 +351,7 @@ def _user_message_counts(conn: sqlite3.Connection) -> dict[str, int]:
     try:
         rows = conn.execute(
             "SELECT session_id, COUNT(*) FROM message "
-            "WHERE data LIKE '%\"role\":\"user\"%' GROUP BY session_id"
+            'WHERE data LIKE \'%"role":"user"%\' GROUP BY session_id'
         )
     except sqlite3.Error:
         return counts
