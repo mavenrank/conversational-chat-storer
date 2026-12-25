@@ -100,7 +100,9 @@ def _backed_up(result) -> None:
         _search.poke()
     try:
         # A weekly dated copy of the manifest, outside anything the hubs write.
-        snapshot_manifest(_archive, get_settings().archive_root.parent / "manifests")
+        snapshot_manifest(
+            _archive, get_settings().archive_root.parent / "manifests", public=_registry.public
+        )
     except OSError:
         logger.warning("Could not copy the archive manifest", exc_info=True)
 

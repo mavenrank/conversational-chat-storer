@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import threading
 from datetime import UTC, datetime, timedelta
 
@@ -139,3 +140,17 @@ def test_manifest_is_copied_weekly(tmp_path):
     first = snapshot_manifest(archive, folder)
     assert first is not None and first.exists()
     assert snapshot_manifest(archive, folder) is None  # within the week
+
+
+def test_manifest_leaves_private_chats_out(tmp_path):
+    archive = Archive(tmp_path / "archive")
+    archive.store(chat("claude:open"))
+    archive.store(chat("claude:fleet"))
+    path = snapshot_manifest(
+        archive,
+        tmp_path / "manifests",
+        public=lambda rows: [r for r in rows if r.id != "claude:fleet"],
+    )
+    copied = json.loads(path.read_text(encoding="utf-8"))
+    assert set(copied["entries"]) == {"claude:open"}
+    assert "claude:fleet" not in path.read_text(encoding="utf-8")

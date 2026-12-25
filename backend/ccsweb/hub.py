@@ -21,8 +21,8 @@ Rules:
 
 from __future__ import annotations
 
+import json
 import logging
-import shutil
 import threading
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
@@ -183,9 +183,16 @@ def _remote_id(chat_id: str, origin: str) -> str:
 
 
 def snapshot_manifest(
-    archive: Archive, folder: Path, every_days: int = 7, keep: int = 12
+    archive: Archive,
+    folder: Path,
+    every_days: int = 7,
+    keep: int = 12,
+    public: Callable[[list[SessionSummary]], list[SessionSummary]] | None = None,
 ) -> Path | None:
-    """A dated copy of ``archive/index.json`` once a week, outside anything hubs write."""
+    """A dated copy of ``archive/index.json`` once a week, outside anything hubs write.
+
+    ``public`` filters out private chats, whose entries the copy leaves out.
+    """
     source = archive.index_path
     if not source.exists():
         return None
@@ -201,7 +208,20 @@ def snapshot_manifest(
         if last and datetime.now(UTC) - last < timedelta(days=every_days):
             return None
     target = folder / f"index-{datetime.now(UTC):%Y-%m-%d}.json"
-    shutil.copy2(source, target)
+    raw = json.loads(source.read_text(encoding="utf-8"))
+    entries = raw.get("entries", {}) if isinstance(raw, dict) else {}
+    if public is not None and isinstance(entries, dict):
+        rows = []
+        for entry in entries.values():
+            try:
+                rows.append(SessionSummary.model_validate(entry.get("summary")))
+            except (ValueError, AttributeError):
+                continue
+        keep_ids = {row.id for row in public(rows)}
+        raw["entries"] = {cid: e for cid, e in entries.items() if cid in keep_ids}
+    temp = target.with_suffix(".json.tmp")
+    temp.write_text(json.dumps(raw), encoding="utf-8")
+    temp.replace(target)
     for old in sorted(folder.glob("index-*.json"))[:-keep]:
         old.unlink(missing_ok=True)
     return target
