@@ -69,3 +69,23 @@ def test_listing_is_served_from_the_index_with_etags(monkeypatch):
     changed = client.get("/api/sessions", params={"limit": 5}, headers={"If-None-Match": etag})
     assert changed.status_code == 200
     assert changed.headers["etag"] != etag
+
+
+def test_a_slow_source_is_rescanned_less_often():
+    import time as clock
+
+    from ccsweb.index import Indexer
+
+    class SlowRegistry:
+        adapters = {"codex": None}
+        peers: list = []
+
+        def refresh_source(self, source_id):
+            clock.sleep(0.05)
+            return []
+
+    indexer = Indexer(SessionIndex(None), SlowRegistry())
+    assert indexer._gap("codex") == indexer.min_interval
+    indexer.refresh("codex")
+    indexer.min_interval = 0.0
+    assert indexer._gap("codex") >= 0.05 * indexer.cost_factor

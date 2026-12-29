@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import shlex
-from collections import OrderedDict
+from collections import Counter, OrderedDict
 from collections.abc import Iterable
 from datetime import UTC, datetime, timedelta
 from functools import partial
@@ -183,14 +183,16 @@ class CodexAdapter(SourceAdapter):
         for native_id, summary in history.items():
             row = rows.get(native_id, {})
             summaries[native_id] = self._finish(native_id, summary, {}, row, names, False, parents)
+        subagents: Counter[str] = Counter()
+        reviews: Counter[str] = Counter()
+        for s in summaries.values():  # one pass: counting per chat was quadratic
+            if s.parent_session_id and s.is_subagent:
+                subagents[s.parent_session_id] += 1
+            if s.parent_session_id and s.is_approval_review:
+                reviews[s.parent_session_id] += 1
         for summary in summaries.values():
-            summary.subagent_count = sum(
-                s.is_subagent and s.parent_session_id == summary.id for s in summaries.values()
-            )
-            summary.approval_review_count = sum(
-                s.is_approval_review and s.parent_session_id == summary.id
-                for s in summaries.values()
-            )
+            summary.subagent_count = subagents[summary.id]
+            summary.approval_review_count = reviews[summary.id]
         return summaries
 
     def _finish(

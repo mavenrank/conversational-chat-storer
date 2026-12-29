@@ -191,8 +191,11 @@ class SessionIndex:
 class Indexer:
     """Keeps a :class:`SessionIndex` current from local sources and other machines."""
 
-    #: Changes inside one source are coalesced at most this often.
+    #: Changes inside one source are coalesced at most this often...
     min_interval = 2.0
+    #: ...and a source whose scan is slow waits this many times its scan time, so
+    #: rescanning a busy source never takes more than a tenth of the time.
+    cost_factor = 10.0
     #: Time alone changes state ("running" expires), so everything is re-read this often.
     sweep_interval = 60.0
 
@@ -203,6 +206,7 @@ class Indexer:
         self._dirty: set[str] = set()
         self._wake = threading.Condition()
         self._last: dict[str, float] = {}
+        self._cost: dict[str, float] = {}
         self._threads: list[threading.Thread] = []
         #: Set once every local source has been read in this run.
         self.initial_done = threading.Event()
@@ -231,8 +235,10 @@ class Indexer:
     # Local sources ----------------------------------------------------------
 
     def refresh(self, source_id: str) -> list[str]:
-        self._last[source_id] = time.monotonic()
+        started = time.monotonic()
+        self._last[source_id] = started
         changed = self.registry.refresh_source(source_id)
+        self._cost[source_id] = time.monotonic() - started
         if changed and self.on_change:
             self.on_change(changed)
         return changed
@@ -260,7 +266,7 @@ class Indexer:
                 due = {
                     s
                     for s in self._dirty
-                    if time.monotonic() - self._last.get(s, 0) >= self.min_interval
+                    if time.monotonic() - self._last.get(s, 0) >= self._gap(s)
                 }
                 self._dirty -= due
             for source_id in due:
@@ -268,6 +274,9 @@ class Indexer:
             if time.monotonic() >= next_sweep:
                 next_sweep = time.monotonic() + self.sweep_interval
                 self.refresh_all()
+
+    def _gap(self, source_id: str) -> float:
+        return max(self.min_interval, self._cost.get(source_id, 0.0) * self.cost_factor)
 
     def _watch(self) -> None:
         try:
