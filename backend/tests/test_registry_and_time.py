@@ -93,3 +93,43 @@ def test_approval_reviews_and_agents_have_independent_visibility_and_global_link
     assert detail.approval_reviews[0].id == "codex:review"
     assert detail.approval_reviews[0].parent_session_id == "codex:parent"
     assert registry.statuses()[0].session_count == 1
+
+
+def test_a_growing_claude_transcript_is_scanned_from_where_it_stopped(tmp_path, monkeypatch):
+    import json
+
+    from ccsweb.sources import claude
+
+    monkeypatch.setattr(claude, "_RESUME_FROM_BYTES", 0)
+
+    def line(kind, n, **extra):
+        record = {"type": kind, "uuid": f"u{n}", "timestamp": f"2026-12-01T10:00:{n:02d}Z"}
+        if kind == "user":
+            record["message"] = {"role": "user", "content": f"prompt {n}"}
+        else:
+            usage = {"input_tokens": 10, "output_tokens": 1}
+            record["requestId"] = f"r{n}"
+            record["message"] = {"model": "claude-opus-5-5", "usage": usage, "content": []}
+        record.update(extra)
+        return json.dumps(record) + "\n"
+
+    path = tmp_path / "live.jsonl"
+    path.write_text(line("user", 1) + line("assistant", 2))
+    first, resume = claude._scan_growing(path, None)
+    assert (first.turns, first.title) == (2, "prompt 1")
+
+    with open(path, "a") as handle:
+        handle.write(line("user", 3) + line("assistant", 4) + line("assistant", 5)[:-1])
+    grown, resume = claude._scan_growing(path, resume)
+    whole = claude._scan(path)
+    for field in ("turns", "user_turns", "usage", "last_at", "root_uuid", "title", "models"):
+        assert getattr(grown, field) == getattr(whole, field), field
+    assert grown.turns == 5  # the unfinished last line counts now...
+    with open(path, "a") as handle:
+        handle.write("\n")
+    again, _ = claude._scan_growing(path, resume)
+    assert again.turns == 5 and again.usage.input_tokens == 30  # ...and not twice later
+
+    path.write_text(line("user", 9))  # rewritten from the top
+    fresh, _ = claude._scan_growing(path, resume)
+    assert (fresh.turns, fresh.title) == (1, "prompt 9")

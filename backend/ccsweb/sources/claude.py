@@ -35,7 +35,11 @@ verified against real data.
 
 from __future__ import annotations
 
+import copy
+import json
+import os
 from collections.abc import Iterable
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from threading import RLock
@@ -102,7 +106,7 @@ class ClaudeAdapter(SourceAdapter):
         self._lock = RLock()
         #: path -> ((mtime_ns, size), scan). Transcripts are append-only, so an
         #: unchanged stamp means an unchanged scan; this keeps relisting cheap.
-        self._scans: dict[Path, tuple[tuple[int, int], _Scan | None]] = {}
+        self._scans: dict[Path, tuple[tuple[int, int], _Scan | None, _Resume | None]] = {}
 
     def _transcripts(self) -> list[Path]:
         if not self._projects.is_dir():
@@ -133,10 +137,10 @@ class ClaudeAdapter(SourceAdapter):
         cached = self._scans.get(path)
         if cached and cached[0] == stamp:
             return cached[1]
-        scan = _scan(path)
+        scan, resume = _scan_growing(path, cached[2] if cached else None)
         if scan is not None:
             scan.modified_at = datetime.fromtimestamp(stat.st_mtime, tz=UTC).replace(tzinfo=None)
-        self._scans[path] = stamp, scan
+        self._scans[path] = stamp, scan, resume
         return scan
 
     # ------------------------------------------------------------------ #
@@ -351,28 +355,33 @@ class _Scan:
         self.ending = ""
 
 
-def _scan(path: Path, records: list[dict[str, Any]] | None = None) -> _Scan | None:
-    scan = _Scan()
-    first_prompt = ""
-    source = records if records is not None else iter_jsonl(path)
-    seen = False
-    #: Claude Code splits one API response across several assistant records and
-    #: repeats the identical usage object on each. Counting per record inflated
-    #: the reference transcript 3.3x (776,718 vs 235,336 real output tokens), so
-    #: usage is counted once per requestId.
-    counted_requests: set[str] = set()
+class _Scanner:
+    """A transcript scan that can carry on from where it stopped as the file grows."""
 
-    for record in source:
-        seen = True
+    __slots__ = ("scan", "first_prompt", "counted", "seen")
+
+    def __init__(self) -> None:
+        self.scan = _Scan()
+        self.first_prompt = ""
+        #: Claude Code splits one API response across several assistant records and
+        #: repeats the identical usage object on each. Counting per record inflated
+        #: the reference transcript 3.3x (776,718 vs 235,336 real output tokens), so
+        #: usage is counted once per requestId.
+        self.counted: set[str] = set()
+        self.seen = False
+
+    def feed(self, record: dict[str, Any]) -> None:
+        scan = self.scan
+        self.seen = True
         kind = record.get("type")
 
         if kind in _TITLE_TYPES:
             # Titles are rewritten as they are refined; keep the newest.
             scan.title = str(record.get("customTitle") or record.get("aiTitle") or "")
-            continue
+            return
 
         if kind not in _TURN_TYPES:
-            continue
+            return
 
         scan.turns += 1
         if kind == "user" and _is_human_prompt(record):
@@ -399,29 +408,110 @@ def _scan(path: Path, records: list[dict[str, Any]] | None = None) -> _Scan | No
         scan.last_kind = kind
         scan.last_stop = str(message.get("stop_reason") or "") if isinstance(message, dict) else ""
         if not isinstance(message, dict):
-            continue
+            return
         if model := message.get("model"):
             scan.models.add(str(model))
         request_id = str(record.get("requestId") or message.get("id") or "")
-        if request_id and request_id in counted_requests:
-            pass  # already counted this API response
-        else:
+        if not (request_id and request_id in self.counted):
             if request_id:
-                counted_requests.add(request_id)
+                self.counted.add(request_id)
             usage = _parse_usage(message.get("usage"))
             if usage is not None:
                 scan.usage = scan.usage + usage
 
-        if not first_prompt and kind == "user" and not record.get("isMeta"):
+        if not self.first_prompt and kind == "user" and not record.get("isMeta"):
             text = _plain_text(message.get("content"))
             if text:
-                first_prompt = text.splitlines()[0][:120]
+                self.first_prompt = text.splitlines()[0][:120]
 
-    if not seen:
+    def copy(self) -> _Scanner:
+        twin = _Scanner()
+        twin.scan = _copy_scan(self.scan)
+        twin.first_prompt = self.first_prompt
+        twin.counted = set(self.counted)
+        twin.seen = self.seen
+        return twin
+
+    def result(self) -> _Scan | None:
+        if not self.seen:
+            return None
+        scan = _copy_scan(self.scan)
+        if not scan.title:
+            scan.title = self.first_prompt or "Untitled session"
+        return scan
+
+
+def _copy_scan(scan: _Scan) -> _Scan:
+    twin = copy.copy(scan)
+    twin.models = set(scan.models)
+    return twin
+
+
+def _scan(path: Path, records: list[dict[str, Any]] | None = None) -> _Scan | None:
+    scanner = _Scanner()
+    for record in records if records is not None else iter_jsonl(path):
+        scanner.feed(record)
+    return scanner.result()
+
+
+@dataclass
+class _Resume:
+    """Where a growing transcript's scan stopped."""
+
+    head: bytes
+    offset: int
+    scanner: _Scanner
+
+
+#: Bytes compared to tell a grown file from a rewritten one.
+_HEAD_BYTES = 4096
+#: Smaller transcripts are simply read again; keeping their state is not worth it.
+_RESUME_FROM_BYTES = 1 << 20
+
+
+def _scan_growing(path: Path, resume: _Resume | None) -> tuple[_Scan | None, _Resume | None]:
+    """Scan ``path``, reading only what was appended since ``resume``.
+
+    Agents append to the transcript they are writing every few seconds, and a
+    long chat is 100-200 MB; scanning it from the top on each append read
+    gigabytes an hour. A file that shrank or whose start changed is read again.
+    """
+    if path.suffix != ".jsonl":
+        return _scan(path), None
+    try:
+        with open(path, "rb") as handle:
+            head = handle.read(_HEAD_BYTES)
+            size = os.fstat(handle.fileno()).st_size
+            if resume is not None and head.startswith(resume.head) and size >= resume.offset:
+                scanner, offset = resume.scanner, resume.offset
+            else:
+                scanner, offset = _Scanner(), 0
+            handle.seek(offset)
+            data = handle.read()
+    except OSError:
+        return None, None
+    end = data.rfind(b"\n") + 1  # a line still being written is read again next time
+    for raw in data[:end].splitlines():
+        record = _record(raw)
+        if record is not None:
+            scanner.feed(record)
+    kept = _Resume(head, offset + end, scanner) if size >= _RESUME_FROM_BYTES else None
+    last = _record(data[end:])
+    if last is not None:
+        scanner = scanner.copy()
+        scanner.feed(last)
+    return scanner.result(), kept
+
+
+def _record(raw: bytes) -> dict[str, Any] | None:
+    text = raw.decode("utf-8", errors="replace").strip().lstrip("\ufeff")
+    if not text:
         return None
-    if not scan.title:
-        scan.title = first_prompt or "Untitled session"
-    return scan
+    try:
+        record = json.loads(text)
+    except ValueError:
+        return None
+    return record if isinstance(record, dict) else None
 
 
 def _prompt_ending(record: dict[str, Any]) -> str:
