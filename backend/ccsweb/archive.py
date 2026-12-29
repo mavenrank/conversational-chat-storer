@@ -317,6 +317,16 @@ class Archive:
         }
 
 
+class _Budget:
+    """Stops a backup pass when asked to, or when a catch-up has had its minute."""
+
+    def __init__(self, stop: threading.Event) -> None:
+        self._stop = stop
+
+    def is_set(self) -> bool:
+        return self._stop.is_set() or quiet.yielding("backups")
+
+
 class ArchiveWorker:
     """Backs up changed chats in the background, so nothing depends on a button.
 
@@ -374,7 +384,7 @@ class ArchiveWorker:
                 self.registry,
                 pause=self._pause,
                 skip_device=self._offline,
-                stop=self._stop,
+                stop=_Budget(self._stop),
                 settling=self._settling,
             )
         if result.added or result.updated:

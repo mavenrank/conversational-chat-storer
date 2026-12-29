@@ -4,18 +4,25 @@ CCS is a background helper. It must never be what makes a game stutter or a buil
 slow down, so:
 
 * :func:`busy` says whether the machine is in use for something heavier than CCS:
-  a full-screen app or game, CPU or GPU above a threshold, or a battery that is
-  nearly empty and not charging. Background work (backups, catching up from other
-  machines, search indexing, pricing) waits in :func:`wait_until_idle` and catches
-  up afterwards. Being on battery alone is never a reason to pause: some machines
-  in the fleet always are.
+  a game (exclusive full-screen 3D, or a full-screen window that is a known game
+  or keeps the GPU's 3D engine busy), CPU or GPU above a threshold, or a battery
+  that is nearly empty and not charging. A full-screen browser or video is *not*
+  busy: the owner browses full screen most of the day. Being on battery alone is
+  never a reason either: some machines in the fleet always are.
+* Background work (backups, catching up from other machines, search indexing,
+  pricing) waits in :func:`wait_until_idle`, but never longer than
+  ``CCSWEB_MAX_DEFER_MIN`` (15) minutes at a stretch: then it runs one pass
+  anyway, still at low priority, and backups stop that pass after
+  :data:`CATCH_UP_SECONDS` while the machine is still busy (:func:`yielding`).
 * :func:`lower_priority` runs the whole process at low CPU and I/O priority, with
   EcoQoS and a hard CPU cap on Windows, ``nice`` and throttled I/O on macOS.
 * :func:`single_instance` keeps a second server from starting on the same data.
 * :data:`heavy` serialises the heavy jobs, so two never overlap.
 
 Thresholds come from the environment: ``CCSWEB_BUSY_CPU`` (percent, default 50),
-``CCSWEB_BUSY_GPU`` (50), ``CCSWEB_BUSY_BATTERY`` (20), and ``CCSWEB_NEVER_PAUSE=1``
+``CCSWEB_BUSY_GPU`` (50), ``CCSWEB_BUSY_GAME_GPU`` (30, the full-screen window's own 3D
+load that marks it as a game), ``CCSWEB_BUSY_BATTERY`` (20), ``CCSWEB_MAX_DEFER_MIN`` (15),
+and ``CCSWEB_NEVER_PAUSE=1``
 turns pausing off (tests, or a machine that only ever runs CCS).
 """
 
@@ -67,7 +74,7 @@ def busy() -> str | None:
 
 
 def _check() -> str | None:
-    checks: list[Callable[[], str | None]] = [_fullscreen, _cpu, _gpu, _battery]
+    checks: list[Callable[[], str | None]] = [_game, _cpu, _gpu, _battery]
     for check in checks:
         try:
             reason = check()
@@ -78,21 +85,52 @@ def _check() -> str | None:
     return None
 
 
-def wait_until_idle(stop: threading.Event, what: str, check_every: float = 60.0) -> bool:
-    """Block while the machine is busy; ``False`` if ``stop`` was set meanwhile."""
+#: How long a pass that runs while the machine is still busy may take.
+CATCH_UP_SECONDS = 60.0
+_catch_up_until: dict[str, float] = {}
+
+
+def wait_until_idle(
+    stop: threading.Event,
+    what: str,
+    check_every: float = 60.0,
+    max_defer: float | None = None,
+) -> bool:
+    """Block while the machine is busy, at most ``max_defer`` seconds.
+
+    Returns ``False`` if ``stop`` was set meanwhile. A wait that hits
+    ``max_defer`` (default ``CCSWEB_MAX_DEFER_MIN`` minutes) returns anyway, so
+    nothing is ever stale for long; the pass that follows is a catch-up, which
+    :func:`yielding` cuts short after :data:`CATCH_UP_SECONDS`.
+    """
+    _catch_up_until.pop(what, None)
     reason = busy()
     if reason is None:
         return not stop.is_set()
+    if max_defer is None:
+        max_defer = _threshold("MAX_DEFER_MIN", 15) * 60
     if _paused.get(what) != reason:
         logger.info("Pausing %s: %s", what, reason)
         _paused[what] = reason
+    deadline = time.monotonic() + max_defer
     while reason is not None:
-        if stop.wait(check_every):
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            logger.info("Catching up %s after %.0f min paused (%s)", what, max_defer / 60, reason)
+            _catch_up_until[what] = time.monotonic() + CATCH_UP_SECONDS
+            return not stop.is_set()
+        if stop.wait(min(check_every, remaining)):
             return False
         reason = busy()
     logger.info("Resuming %s", what)
     _paused.pop(what, None)
     return not stop.is_set()
+
+
+def yielding(what: str) -> bool:
+    """True once a catch-up pass of ``what`` has used its time and the machine is still busy."""
+    until = _catch_up_until.get(what)
+    return until is not None and time.monotonic() > until and busy() is not None
 
 
 # --- probes ---------------------------------------------------------------------------------
@@ -135,19 +173,88 @@ def _cpu() -> str | None:
     return f"CPU at {used:.0f}%" if used > limit else None
 
 
-def _fullscreen() -> str | None:
+#: Install folders of game stores: a full-screen window from one of these is a game.
+_GAME_FOLDERS = (
+    "\\steamapps\\common\\",
+    "\\epic games\\",
+    "\\xboxgames\\",
+    "\\windowsapps\\microsoft.gaming",
+    "\\gog galaxy\\games\\",
+    "\\gog games\\",
+    "\\riot games\\",
+    "\\battle.net\\",
+    "\\blizzard\\",
+    "\\ubisoft game launcher\\games\\",
+    "\\ea games\\",
+    "\\origin games\\",
+)
+
+
+def _game() -> str | None:
+    """A game in front: exclusive full-screen 3D, or a full-screen game-like window.
+
+    A full-screen browser, video or document is not a game and is never a reason
+    to pause; only a known game or a window that keeps the 3D engine busy is.
+    """
     if sys.platform != "win32":
         return None  # macOS has no cheap public check; CPU and GPU cover games there
     state = ctypes.c_int(0)
-    if ctypes.windll.shell32.SHQueryUserNotificationState(ctypes.byref(state)) != 0:
+    if ctypes.windll.shell32.SHQueryUserNotificationState(ctypes.byref(state)) == 0:
+        if state.value == 3:  # QUNS_RUNNING_D3D_FULL_SCREEN: exclusive full-screen 3D
+            return "a full-screen game is running"
+    front = _fullscreen_window()
+    if front is None:
         return None
-    names = {
-        2: "a full-screen app",
-        3: "a full-screen game",
-        4: "presentation mode",
-        7: "a full-screen app",
-    }
-    return f"{names[state.value]} is running" if state.value in names else None
+    pid, exe = front
+    name = exe.rsplit("\\", 1)[-1]
+    if any(folder in exe.lower() for folder in _GAME_FOLDERS):
+        return f"a game is running ({name})"
+    load = _gpu_by_process().get(pid, 0.0)
+    if load >= _threshold("GAME_GPU", 30):
+        return f"a full-screen 3D app is running ({name}, GPU {load:.0f}%)"
+    return None
+
+
+def _fullscreen_window() -> tuple[int, str] | None:
+    """Process id and image path of the foreground window, if it covers its monitor."""
+    from ctypes import wintypes
+
+    user32, kernel32 = ctypes.windll.user32, ctypes.windll.kernel32
+    window = user32.GetForegroundWindow()
+    if not window or window in (user32.GetDesktopWindow(), user32.GetShellWindow()):
+        return None
+    rect = wintypes.RECT()
+    if not user32.GetWindowRect(window, ctypes.byref(rect)):
+        return None
+
+    class MonitorInfo(ctypes.Structure):
+        _fields_ = [
+            ("size", wintypes.DWORD),
+            ("monitor", wintypes.RECT),
+            ("work", wintypes.RECT),
+            ("flags", wintypes.DWORD),
+        ]
+
+    info = MonitorInfo()
+    info.size = ctypes.sizeof(MonitorInfo)
+    monitor = user32.MonitorFromWindow(window, 2)  # MONITOR_DEFAULTTONEAREST
+    if not user32.GetMonitorInfoW(monitor, ctypes.byref(info)):
+        return None
+    m = info.monitor
+    if (rect.left, rect.top, rect.right, rect.bottom) != (m.left, m.top, m.right, m.bottom):
+        return None
+    pid = wintypes.DWORD()
+    user32.GetWindowThreadProcessId(window, ctypes.byref(pid))
+    handle = kernel32.OpenProcess(0x1000, False, pid.value)  # QUERY_LIMITED_INFORMATION
+    if not handle:
+        return pid.value, ""
+    try:
+        buffer = ctypes.create_unicode_buffer(1024)
+        size = wintypes.DWORD(len(buffer))
+        kernel32.QueryFullProcessImageNameW(handle, 0, buffer, ctypes.byref(size))
+        return pid.value, buffer.value
+    finally:
+        kernel32.CloseHandle(handle)
 
 
 def _battery() -> str | None:
@@ -203,8 +310,25 @@ def _gpu_mac() -> float | None:
     return float(max(values)) if values else None
 
 
+_gpu_last: tuple[float, float | None] = (-1e9, None)
+
+
 def _gpu_windows() -> float | None:
-    """Busiest GPU's 3D engine load, from the same counter Task Manager shows."""
+    """Busiest GPU's 3D engine load, from the same counter Task Manager shows.
+
+    One sample serves every probe in a check (game and GPU): PDH rates read over
+    a few milliseconds would be noise.
+    """
+    global _gpu_last
+    taken, value = _gpu_last
+    if time.monotonic() - taken < 5.0:
+        return value
+    value = _sample_gpu_windows()
+    _gpu_last = (time.monotonic(), value)
+    return value
+
+
+def _sample_gpu_windows() -> float | None:
     global _gpu_query
     pdh = ctypes.windll.pdh
     if _gpu_query is None:
@@ -252,12 +376,30 @@ def _gpu_windows() -> float | None:
         return None
     items = ctypes.cast(buffer, ctypes.POINTER(Item))
     per_gpu: dict[str, float] = {}
+    per_pid: dict[int, float] = {}
     for i in range(count.value):
         name = items[i].name or ""
+        load = max(0.0, items[i].value.value)
         gpu = re.search(r"luid_(0x[0-9a-fA-F]+_0x[0-9a-fA-F]+)", name)
         key = gpu.group(1) if gpu else name
-        per_gpu[key] = per_gpu.get(key, 0.0) + max(0.0, items[i].value.value)
+        per_gpu[key] = per_gpu.get(key, 0.0) + load
+        pid = re.search(r"pid_(\d+)_", name)
+        if pid:
+            per_pid[int(pid.group(1))] = per_pid.get(int(pid.group(1)), 0.0) + load
+    global _gpu_pids
+    _gpu_pids = per_pid
     return max(per_gpu.values()) if per_gpu else 0.0
+
+
+_gpu_pids: dict[int, float] = {}
+
+
+def _gpu_by_process() -> dict[int, float]:
+    """3D engine load per process id, from the latest GPU sample."""
+    if sys.platform != "win32":
+        return {}
+    _gpu_windows()
+    return _gpu_pids
 
 
 # --- process caps ---------------------------------------------------------------------------
