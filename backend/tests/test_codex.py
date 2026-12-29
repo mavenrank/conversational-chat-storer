@@ -537,3 +537,20 @@ def test_compressed_rollouts_list_and_get_exact_counts_from_the_scan_cache(
     monkeypatch.setattr(codex, "iter_jsonl", lambda p: pytest.fail("rescanned"))
     again = CodexAdapter(tmp_path, scan_cache=cache).list_sessions()[0]
     assert again.counts_exact and again.message_count == 2
+
+
+def test_stamp_moves_with_rollouts_databases_and_finished_scans_but_not_shm(tmp_path: Path):
+    adapter = CodexAdapter(tmp_path)
+    assert not adapter.is_relevant(tmp_path / "state_5.sqlite-shm")
+    assert not adapter.is_relevant(tmp_path / "session_index.jsonl.lock")
+    assert adapter.is_relevant(tmp_path / "state_5.sqlite-wal")
+    assert adapter.is_relevant(tmp_path / "sessions" / "2026" / "rollout-x.jsonl")
+    (tmp_path / "state_5.sqlite").write_bytes(b"")
+    before = adapter.stamp()
+    (tmp_path / "state_5.sqlite-shm").write_bytes(b"x")
+    assert adapter.stamp() == before
+    (tmp_path / "state_5.sqlite-wal").write_bytes(b"x")
+    assert adapter.stamp() != before
+    before = adapter.stamp()
+    adapter.scan_cache.version += 1  # an exact count finished in the background
+    assert adapter.stamp() != before

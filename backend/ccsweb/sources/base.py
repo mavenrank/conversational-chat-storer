@@ -16,6 +16,7 @@ work.
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
+from collections.abc import Hashable, Iterable
 from pathlib import Path
 
 from ccsweb.models import SessionDetail, SessionSummary, SourceId
@@ -50,6 +51,18 @@ class SourceAdapter(ABC):
         """Whether a changed file under :meth:`watch_paths` can affect the listing."""
         return True
 
+    #: Seconds after a chat's last update during which a "running" or "unknown"
+    #: status can still change with time alone. 0: statuses never age.
+    status_window: float = 0.0
+
+    def stamp(self) -> Hashable | None:
+        """A cheap token that changes whenever :meth:`list_sessions` could.
+
+        Built from file metadata only (``stat``), never from contents, so checking
+        it costs nothing to the disk. ``None`` means "cannot tell": always list.
+        """
+        return None
+
     @abstractmethod
     def list_sessions(self) -> list[SessionSummary]:
         """Return every session, including subagent runs.
@@ -62,6 +75,19 @@ class SourceAdapter(ABC):
     @abstractmethod
     def get_session(self, session_id: str) -> SessionDetail | None:
         """Load one full transcript, or ``None`` if it is unknown."""
+
+
+def file_stamps(paths: Iterable[Path]) -> tuple:
+    """``(path, mtime_ns, size)`` for each file that exists, sorted: a change token."""
+    stamps = []
+    for path in paths:
+        try:
+            info = path.stat()
+        except OSError:
+            continue
+        stamps.append((str(path), info.st_mtime_ns, info.st_size))
+    stamps.sort()
+    return tuple(stamps)
 
 
 class AdapterError(Exception):

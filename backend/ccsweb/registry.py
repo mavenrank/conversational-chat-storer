@@ -15,8 +15,9 @@ from __future__ import annotations
 import logging
 import threading
 import time
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Hashable, Iterable
 from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
 
 from ccsweb.archive import Archive
 from ccsweb.config import Settings, get_settings
@@ -59,9 +60,19 @@ class Registry:
     #: Which of the given rows are private (fleet chats, see ccsweb.private).
     #: Private chats are never indexed, listed, served, backed up or searched.
     private: Callable[[list[SessionSummary]], set[str]] | None = None
+    #: Changes whenever what is private may have changed (rules, T3 Code's threads),
+    #: so an unchanged source is still read again to drop newly private chats.
+    privacy_version: Callable[[], Hashable] | None = None
     _hidden: set[str] = field(default_factory=set, init=False, repr=False)
     _locks: dict[str, threading.Lock] = field(default_factory=dict, init=False, repr=False)
     _guard: threading.Lock = field(default_factory=threading.Lock, init=False, repr=False)
+    #: Per source: the change token of the last read, and when it was last read.
+    _seen: dict[str, Hashable] = field(default_factory=dict, init=False, repr=False)
+    _read_at: dict[str, float] = field(default_factory=dict, init=False, repr=False)
+
+    #: An unchanged source is still read this often, in case a change slipped past
+    #: its stamp (a file rewritten within one clock tick, say).
+    full_check_seconds: float = 1800.0
 
     #: How long a hub must stay unreachable before its fallback machines are polled.
     fallback_after: float = 900.0
@@ -178,11 +189,15 @@ class Registry:
             result.append(session)
         return result
 
-    def refresh_source(self, source_id: str, only_if_unknown: bool = False) -> list[str]:
+    def refresh_source(
+        self, source_id: str, only_if_unknown: bool = False, force: bool = False
+    ) -> list[str]:
         """Re-read one source into the index; returns the ids that changed.
 
         One read per source at a time: a request that needs a source the index
         has never seen waits for the indexer's read instead of starting another.
+        A source whose stamp (file metadata only) and privacy state are unchanged
+        is not read at all, unless ``force``.
         """
         with self._guard:
             lock = self._locks.setdefault(source_id, threading.Lock())
@@ -191,13 +206,70 @@ class Registry:
             if only_if_unknown and self.index.is_known(scope):
                 return []
             adapter = self.adapters[source_id]
+            token = self._token(adapter)
+            if not force and self._unchanged(source_id, adapter, token):
+                return []
             try:
                 sessions = self.scan_source(source_id) if adapter.is_available() else []
             except Exception:  # noqa: BLE001 - one broken source must not stop the others
                 logger.exception("Reading %s failed", source_id)
                 self.index.mark_known(scope)  # keep its last rows; retry on the next change
+                self._seen.pop(source_id, None)
                 return []
-            return self.index.replace(scope, self.public(sessions))
+            changed = self.index.replace(scope, self.public(sessions))
+            # The token was taken before reading: a write during the read shows next time.
+            self._seen[source_id] = token
+            self._read_at[source_id] = time.monotonic()
+            return changed
+
+    def read_at(self, source_id: str) -> float | None:
+        """When ``source_id`` was last actually read (monotonic), if ever."""
+        return self._read_at.get(source_id)
+
+    def _token(self, adapter: SourceAdapter) -> Hashable | None:
+        try:
+            stamp = adapter.stamp() if adapter.is_available() else ()
+        except Exception:  # noqa: BLE001 - cannot tell: read it
+            logger.debug("Stamping %s failed", adapter.source_id, exc_info=True)
+            return None
+        if stamp is None:
+            return None
+        try:
+            privacy = self.privacy_version() if self.privacy_version else None
+        except Exception:  # noqa: BLE001
+            return None
+        return stamp, privacy
+
+    def _unchanged(self, source_id: str, adapter: SourceAdapter, token: Hashable | None) -> bool:
+        """Whether reading ``source_id`` now would give exactly what the index holds."""
+        now = time.monotonic()
+        last = self._seen.get(source_id)
+        if token is None or last is None or token != last:
+            return False
+        if now - self._read_at.get(source_id, 0.0) >= self.full_check_seconds:
+            return False
+        return not self._can_age(source_id, adapter.status_window)
+
+    def _can_age(self, source_id: str, window: float) -> bool:
+        """Whether a listed status can still change with time alone.
+
+        "running" turns "unknown", and "unknown" turns "idle", a while after a
+        chat's last write; only chats written within ``window`` can still do so.
+        """
+        if window <= 0:
+            return False
+        since = datetime.now(UTC) - timedelta(seconds=window)
+        for row in self.index.rows(("", source_id)):
+            if row.run_status not in ("running", "unknown"):
+                continue
+            stamp = row.status_updated_at or row.updated_at
+            if stamp is None:
+                continue
+            if stamp.tzinfo is None:
+                stamp = stamp.replace(tzinfo=UTC)
+            if stamp >= since:
+                return True
+        return False
 
     def list_sessions(
         self,

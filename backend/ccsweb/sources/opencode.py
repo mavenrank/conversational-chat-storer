@@ -42,9 +42,10 @@ class OpenCodeAdapter(SourceAdapter):
 
     def __init__(self, root: Path | None = None) -> None:
         super().__init__(root)
-        #: (file stamps, per-session usage) — see ``_usage_index``.
         #: (file stamps, per-session usage, last part rowid read, when last read in full)
         self._usage_cache: tuple[tuple[int, int], dict[str, Usage], int, float] | None = None
+        #: Per-session figures from the ``message`` table; see ``_message_index``.
+        self._messages: _MessageIndex | None = None
 
     @staticmethod
     def default_root() -> Path:
@@ -71,6 +72,9 @@ class OpenCodeAdapter(SourceAdapter):
                 stamps.append(0)
         return stamps[0], stamps[1]
 
+    def stamp(self) -> tuple[int, int]:
+        return self._stamp()
+
     def _connect(self) -> sqlite3.Connection:
         uri = self._db_path.as_posix()
         try:
@@ -95,8 +99,9 @@ class OpenCodeAdapter(SourceAdapter):
             projects = _load_projects(conn)
             child_counts = _child_counts(conn)
             usage_by_session = self._usage_index(conn)
-            user_counts = _user_message_counts(conn)
-            models_by_session, providers_by_session = _model_index(conn)
+            messages = self._message_index(conn)
+            user_counts = messages.users
+            models_by_session, providers_by_session = messages.models, messages.providers
 
             select = ["id", "parent_id", "project_id", "directory", "title", "time_created"]
             optional = [c for c in ("time_updated", "time_archived") if c in columns]
@@ -187,6 +192,44 @@ class OpenCodeAdapter(SourceAdapter):
 
         self._usage_cache = (stamp, totals, top, full_at)
         return totals
+
+    def _message_index(self, conn: sqlite3.Connection) -> _MessageIndex:
+        """Typed turns, models and providers per session, from the ``message`` table.
+
+        Messages are only ever added (a deleted session takes its messages with it),
+        so only rows past the last one read are scanned; reading all 13 k messages
+        on every change cost about 19 MB. Read again from the top when rows vanished
+        or every :attr:`full_usage_seconds`, in case a row was rewritten in place.
+        """
+        try:
+            count, top = conn.execute("SELECT count(*), max(rowid) FROM message").fetchone()
+            top = top or 0
+            cached = self._messages
+            if (
+                cached is not None
+                and cached.top <= top
+                and time.monotonic() - cached.full_at < self.full_usage_seconds
+            ):
+                index = cached.copy()
+                index.add(self._new_messages(conn, cached.top, top))
+                if index.count == count:
+                    self._messages = index
+                    return index
+                # Rows vanished below the mark (a session was deleted): start over.
+            index = _MessageIndex(full_at=time.monotonic())
+            index.add(self._new_messages(conn, 0, top))
+        except sqlite3.Error:
+            return self._messages or _MessageIndex()
+        self._messages = index
+        return index
+
+    @staticmethod
+    def _new_messages(conn: sqlite3.Connection, since: int, top: int) -> list:
+        """Rows in ``(since, top]``; bounded above so a row written meanwhile waits."""
+        return conn.execute(
+            "SELECT rowid, session_id, data FROM message WHERE rowid > ? AND rowid <= ?",
+            (since, top),
+        ).fetchall()
 
     # ------------------------------------------------------------------ #
     # Detail
@@ -369,45 +412,40 @@ def _model_of(data: dict[str, Any]) -> str | None:
     return None
 
 
-def _user_message_counts(conn: sqlite3.Connection) -> dict[str, int]:
-    """How many turns the human actually typed, per session."""
-    counts: dict[str, int] = {}
-    try:
-        rows = conn.execute(
-            "SELECT session_id, COUNT(*) FROM message "
-            'WHERE data LIKE \'%"role":"user"%\' GROUP BY session_id'
-        )
-    except sqlite3.Error:
-        return counts
-    for session_id, count in rows:
-        counts[session_id] = count
-    return counts
+class _MessageIndex:
+    """Running per-session tallies over the ``message`` rows read so far.
 
-
-def _model_index(
-    conn: sqlite3.Connection,
-) -> tuple[dict[str, set[str]], dict[str, set[str]]]:
-    """Distinct models and providers per session.
-
-    The list view previously reported no models at all, which meant the pricing
-    sync saw none of opencode's 22 models — roughly 90% of real usage. Both are
-    needed: the model says what to price, and the provider says *which seller's*
-    price applies. OpenCode Go and Zen charge differently for identical model
-    ids, so the provider is not optional detail.
+    Typed turns (not tool traffic), plus models *and* providers: the model says what
+    to price, and the provider says which seller's price applies (OpenCode Go and
+    Zen charge differently for identical model ids).
     """
-    models: dict[str, set[str]] = {}
-    providers: dict[str, set[str]] = {}
-    try:
-        rows = conn.execute("SELECT session_id, data FROM message")
-    except sqlite3.Error:
-        return models, providers
 
-    for session_id, raw in rows:
-        data = _loads(raw)
-        model = _model_of(data)
-        if model:
-            models.setdefault(session_id, set()).add(model)
-        provider = data.get("providerID")
-        if isinstance(provider, str) and provider:
-            providers.setdefault(session_id, set()).add(provider)
-    return models, providers
+    def __init__(self, full_at: float = 0.0) -> None:
+        self.users: dict[str, int] = {}
+        self.models: dict[str, set[str]] = {}
+        self.providers: dict[str, set[str]] = {}
+        self.top = 0
+        self.count = 0
+        self.full_at = full_at
+
+    def copy(self) -> _MessageIndex:
+        other = _MessageIndex(self.full_at)
+        other.users = dict(self.users)
+        other.models = {k: set(v) for k, v in self.models.items()}
+        other.providers = {k: set(v) for k, v in self.providers.items()}
+        other.top, other.count = self.top, self.count
+        return other
+
+    def add(self, rows) -> None:
+        for rowid, session_id, raw in rows:
+            self.top = max(self.top, rowid)
+            self.count += 1
+            data = _loads(raw)
+            if data.get("role") == "user":
+                self.users[session_id] = self.users.get(session_id, 0) + 1
+            model = _model_of(data)
+            if model:
+                self.models.setdefault(session_id, set()).add(model)
+            provider = data.get("providerID")
+            if isinstance(provider, str) and provider:
+                self.providers.setdefault(session_id, set()).add(provider)

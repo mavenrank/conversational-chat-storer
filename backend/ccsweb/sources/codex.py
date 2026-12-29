@@ -26,7 +26,7 @@ from ccsweb.models import (
     ToolUseBlock,
     Usage,
 )
-from ccsweb.sources.base import SourceAdapter
+from ccsweb.sources.base import SourceAdapter, file_stamps
 from ccsweb.sources.clients import cadence_job, describe, is_automated
 from ccsweb.sources.codex_history import SEPARATOR as HISTORY_SEPARATOR
 from ccsweb.sources.codex_history import (
@@ -67,6 +67,10 @@ class CodexAdapter(SourceAdapter):
         self._scans = ScanCache(scan_cache)
         self._details: OrderedDict[Path, tuple[tuple, SessionDetail]] = OrderedDict()
         self._history_overview: tuple[tuple, dict] | None = None
+        #: (stamps, read_state result) and (stamp, read_names result): both files
+        #: are rewritten rarely but listed every time anything else changes.
+        self._state: tuple[tuple, tuple[dict, dict]] | None = None
+        self._names: tuple[tuple, dict] | None = None
 
     @property
     def scan_cache(self) -> ScanCache:
@@ -92,7 +96,38 @@ class CodexAdapter(SourceAdapter):
             return False
         if parts[0] in ("sessions", "archived_sessions"):
             return path.name.startswith("rollout-")
-        return parts[0].startswith(("state_", "thread_history_", "session_index"))
+        if len(parts) != 1 or path.name.endswith(("-shm", ".lock")):
+            # SQLite touches -shm on every read, Codex's own included: not a change.
+            return False
+        return path.name.startswith(("state_", "thread_history_", "session_index"))
+
+    #: A running thread turns "unknown" 10 min after its last update (see ``_finish``).
+    status_window = 11 * 60.0
+
+    def _databases(self) -> list[Path]:
+        """Codex's state and history databases with their WALs (never the -shm files)."""
+        found = []
+        for pattern in ("state_*.sqlite", "thread_history_*.sqlite"):
+            for db in self.root.glob(pattern):
+                found += [db, db.with_name(db.name + "-wal")]
+        return found
+
+    def stamp(self) -> tuple:
+        files = [*self._rollouts(), *self._databases(), self.root / "session_index.jsonl"]
+        # Exact counts finish in the background and change the listing too.
+        return file_stamps(files), self._scans.version
+
+    def _read_state(self) -> tuple[dict, dict]:
+        stamp = file_stamps(p for p in self._databases() if p.name.startswith("state_"))
+        if self._state is None or self._state[0] != stamp:
+            self._state = stamp, read_state(self.root)
+        return self._state[1]
+
+    def _read_names(self) -> dict:
+        stamp = file_stamps([self.root / "session_index.jsonl"])
+        if self._names is None or self._names[0] != stamp:
+            self._names = stamp, read_names(self.root)
+        return self._names[1]
 
     def _rollouts(self) -> list[Path]:
         return [
@@ -103,8 +138,8 @@ class CodexAdapter(SourceAdapter):
         ]
 
     def _index(self) -> dict[str, SessionSummary]:
-        rows, parents = read_state(self.root)
-        names = read_names(self.root)
+        rows, parents = self._read_state()
+        names = self._read_names()
         paths = self._rollouts()
         chosen: dict[str, tuple[Path, dict, tuple[int, int]]] = {}
         for path in paths:

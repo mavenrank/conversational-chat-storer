@@ -45,7 +45,7 @@ from ccsweb.models import (
     ToolUseBlock,
     Usage,
 )
-from ccsweb.sources.base import SourceAdapter
+from ccsweb.sources.base import SourceAdapter, file_stamps
 from ccsweb.util.jsonio import read_json
 from ccsweb.util.time import parse_epoch_ms
 
@@ -74,6 +74,9 @@ class KilocodeAdapter(SourceAdapter):
 
     def watch_paths(self) -> list[Path]:
         return [self._tasks]
+
+    def stamp(self) -> tuple:
+        return file_stamps(self._tasks.glob("*/*")) if self._tasks.is_dir() else ()
 
     def _task_dir(self, session_id: str) -> Path | None:
         candidate = self._tasks / session_id

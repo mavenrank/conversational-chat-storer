@@ -1,5 +1,5 @@
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta, timezone
 from threading import Barrier
 from time import sleep
 
@@ -133,3 +133,62 @@ def test_a_growing_claude_transcript_is_scanned_from_where_it_stopped(tmp_path, 
     path.write_text(line("user", 9))  # rewritten from the top
     fresh, _ = claude._scan_growing(path, resume)
     assert (fresh.turns, fresh.title) == (1, "prompt 9")
+
+
+class StampedAdapter(CountingAdapter):
+    """Lists one row; its stamp is whatever the test sets."""
+
+    token: object = 1
+    status = "idle"
+
+    def list_sessions(self):
+        self.calls += 1
+        now = datetime.now(UTC)
+        return [SessionSummary(id="native", source="codex", run_status=self.status, updated_at=now)]
+
+    def stamp(self):
+        return self.token
+
+
+def test_an_unchanged_source_is_not_read_again():
+    adapter = StampedAdapter()
+    registry = Registry(adapters={"codex": adapter})
+    registry.refresh_source("codex")
+    registry.refresh_source("codex")
+    assert adapter.calls == 1  # same stamp, no status that can age: skipped
+    adapter.token = 2
+    registry.refresh_source("codex")
+    assert adapter.calls == 2
+    registry.refresh_source("codex", force=True)
+    assert adapter.calls == 3
+    registry.full_check_seconds = 0  # the slow safety re-read still happens
+    registry.refresh_source("codex")
+    assert adapter.calls == 4
+
+
+def test_a_source_is_read_again_when_privacy_changes_or_a_status_can_still_age():
+    adapter = StampedAdapter()
+    privacy = {"version": 1}
+    registry = Registry(adapters={"codex": adapter})
+    registry.privacy_version = lambda: privacy["version"]
+    registry.refresh_source("codex")
+    privacy["version"] = 2  # a chat may have become private: drop it without a file change
+    registry.refresh_source("codex")
+    assert adapter.calls == 2
+    adapter.status_window = 3600
+    registry.refresh_source("codex")
+    assert adapter.calls == 2  # idle chats do not age
+    adapter.status, adapter.token = "running", 3
+    registry.refresh_source("codex")
+    registry.refresh_source("codex")  # a recent "running" can still turn "unknown"
+    registry.refresh_source("codex")
+    assert adapter.calls == 5
+
+
+def test_a_source_that_cannot_stamp_is_always_read():
+    adapter = StampedAdapter()
+    adapter.token = None
+    registry = Registry(adapters={"codex": adapter})
+    registry.refresh_source("codex")
+    registry.refresh_source("codex")
+    assert adapter.calls == 2

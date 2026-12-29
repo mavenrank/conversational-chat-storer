@@ -63,7 +63,7 @@ from ccsweb.models import (
     ToolUseBlock,
     Usage,
 )
-from ccsweb.sources.base import SourceAdapter
+from ccsweb.sources.base import SourceAdapter, file_stamps
 from ccsweb.sources.clients import describe, is_automated
 from ccsweb.sources.trim import trim_tool_output
 from ccsweb.util.jsonio import iter_jsonl, read_json
@@ -107,6 +107,18 @@ class ClaudeAdapter(SourceAdapter):
         #: path -> ((mtime_ns, size), scan). Transcripts are append-only, so an
         #: unchanged stamp means an unchanged scan; this keeps relisting cheap.
         self._scans: dict[Path, tuple[tuple[int, int], _Scan | None, _Resume | None]] = {}
+
+    #: "running" turns "unknown" 3 min after the last write and "idle" after 30 (see
+    #: ``_run_status``), so a chat's row can change for 30 min without a write. The
+    #: file can be written a little after its last timestamped record: a margin.
+    status_window = 35 * 60.0
+
+    def stamp(self) -> tuple | None:
+        if not self._projects.is_dir():
+            return ()
+        return file_stamps(
+            [*self._projects.glob("*/*.jsonl"), *self._projects.glob("*/*/subagents/*")]
+        )
 
     def _transcripts(self) -> list[Path]:
         if not self._projects.is_dir():

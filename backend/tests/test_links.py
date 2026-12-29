@@ -163,3 +163,40 @@ def test_runs_sum_up_each_family():
     assert run.agents == 1 and run.by_kind == {"subagent": 1}
     assert run.models == {"claude-opus-5-5": 1, "claude-haiku-5-5": 1}
     assert run.ended_at.startswith("2026-12-23T11")
+
+
+def test_background_readers_reread_t3_state_only_for_new_chats_or_after_a_while(monkeypatch):
+    from ccsweb.sources import t3state as module
+    from ccsweb.sources.t3state import T3Snapshot, T3State
+
+    clock = {"now": 1000.0}
+    monkeypatch.setattr(module, "monotonic", lambda: clock["now"])
+    state = T3State(min_interval=0)
+    reads = []
+
+    def read():
+        reads.append(clock["now"])
+        return T3Snapshot(by_chat={"claude:known": "t1"})
+
+    monkeypatch.setattr(state, "_read", read)
+    monkeypatch.setattr(state, "_file_stamp", lambda: (clock["now"],))  # T3 Code always writing
+
+    state.snapshot_for(["claude:known", "claude:other"])
+    assert len(reads) == 1
+    clock["now"] += 10  # "other" is new: keep looking for its thread for a while
+    state.snapshot_for(["claude:known", "claude:other"])
+    assert len(reads) == 2
+    clock["now"] += state.new_chat_seconds
+    state.snapshot_for(["claude:known", "claude:other"])  # known, or looked for long enough
+    assert len(reads) == 2
+    state.snapshot_for(["claude:brand-new"])
+    assert len(reads) == 3
+    clock["now"] += state.new_chat_seconds + 1
+    state.snapshot_for(["claude:known"])
+    assert len(reads) == 3
+    clock["now"] += state.background_seconds  # lineage changes still land, slowly
+    state.snapshot_for(["claude:known"])
+    assert len(reads) == 4
+    clock["now"] += 1
+    state.snapshot()  # page views read fresh state
+    assert len(reads) == 5

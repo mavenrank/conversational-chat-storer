@@ -246,3 +246,39 @@ def test_usage_index_reads_only_parts_added_since_last_time(root: Path):
     adapter.full_usage_seconds = 0  # a periodic full read gives the same answer
     adapter._usage_cache = (("stale",), *adapter._usage_cache[1:])
     assert totals() == 120
+
+
+def test_message_tallies_read_only_new_rows_and_recount_after_a_deletion(root: Path):
+    adapter = OpenCodeAdapter(root)
+
+    def listed() -> dict:
+        return {s.id: s for s in adapter.list_sessions()}
+
+    _add_message(root, "m1", "ses_root", {"role": "user"}, [])
+    _add_message(
+        root, "m2", "ses_root", {"role": "assistant", "modelID": "a", "providerID": "x"}, []
+    )
+    assert listed()["ses_root"].user_message_count == 1
+    seen = adapter._messages.top
+    _add_message(root, "m3", "ses_root", {"role": "user"}, [])
+    _add_message(root, "m4", "ses_child", {"role": "assistant", "modelID": "b"}, [])
+    rows = listed()
+    assert rows["ses_root"].user_message_count == 2
+    assert rows["ses_root"].models == ["a"] and rows["ses_root"].providers == ["x"]
+    assert rows["ses_child"].models == ["b"]
+    assert adapter._messages.top > seen
+    conn = sqlite3.connect(root / "opencode.db")
+    conn.execute("DELETE FROM message WHERE id IN ('m1', 'm4')")
+    conn.commit()
+    conn.close()
+    rows = listed()  # rows vanished below the mark: counted again from the top
+    assert rows["ses_root"].user_message_count == 1
+    assert rows["ses_child"].models == []
+
+
+def test_stamp_follows_the_database_and_its_wal(root: Path):
+    adapter = OpenCodeAdapter(root)
+    before = adapter.stamp()
+    assert adapter.stamp() == before
+    _add_message(root, "m1", "ses_root", {"role": "user"}, [])
+    assert adapter.stamp() != before

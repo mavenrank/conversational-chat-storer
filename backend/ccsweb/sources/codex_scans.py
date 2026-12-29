@@ -33,6 +33,8 @@ class ScanCache:
         self._wake = threading.Event()
         self._worker: threading.Thread | None = None
         self._dirty = 0
+        #: Bumped whenever a stored summary changes, so listings know to re-read.
+        self.version = 0
         #: Ids of private chats among the given summaries. They stay in memory only:
         #: the file on disk never holds a private chat's summary.
         self.private: Callable[[list[SessionSummary]], set[str]] | None = None
@@ -64,6 +66,7 @@ class ScanCache:
             self._entries[key] = stamp, summary
             self._queue.pop(key, None)
             self._dirty += 1
+            self.version += 1
 
     def request(
         self, key: str, stamp: Stamp, compute: Callable[[], SessionSummary | None], priority: float
@@ -86,6 +89,7 @@ class ScanCache:
             for key in [k for k in self._queue if k not in live]:
                 del self._queue[key]
             self._dirty += len(stale)
+            self.version += bool(stale)
 
     def drain(self) -> None:
         """Compute everything queued on the calling thread (tests, one-shot tools)."""
@@ -127,6 +131,7 @@ class ScanCache:
             with self._lock:
                 self._entries[key] = stamp, summary
                 self._dirty += 1
+                self.version += 1
         return True
 
     # Persistence -----------------------------------------------------------

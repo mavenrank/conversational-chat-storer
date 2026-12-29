@@ -87,6 +87,11 @@ class SessionIndex:
         with self._lock:
             return [row[2] for row in self._rows.values()]
 
+    def rows(self, scope: tuple[str, str]) -> list[SessionSummary]:
+        """The summaries in one scope. Callers must not mutate them."""
+        with self._lock:
+            return [row[2] for row in self._rows.values() if row[0] == scope]
+
     def get(self, session_id: str) -> SessionSummary | None:
         with self._lock:
             row = self._rows.get(session_id)
@@ -196,7 +201,9 @@ class Indexer:
     #: ...and a source whose scan is slow waits this many times its scan time, so
     #: rescanning a busy source never takes more than a tenth of the time.
     cost_factor = 10.0
-    #: Time alone changes state ("running" expires), so everything is re-read this often.
+    #: Time alone changes state ("running" expires) and file watching can miss a
+    #: change, so every source is checked this often; one whose files did not change
+    #: is not read (see :meth:`Registry.refresh_source`).
     sweep_interval = 60.0
 
     def __init__(self, index: SessionIndex, registry) -> None:
@@ -237,8 +244,12 @@ class Indexer:
     def refresh(self, source_id: str) -> list[str]:
         started = time.monotonic()
         self._last[source_id] = started
+        read_at = getattr(self.registry, "read_at", lambda _source: None)
+        read_before = read_at(source_id)
         changed = self.registry.refresh_source(source_id)
-        self._cost[source_id] = time.monotonic() - started
+        if read_before is None or read_at(source_id) != read_before:
+            # Only real reads say what a read costs; an unchanged source is skipped.
+            self._cost[source_id] = time.monotonic() - started
         if changed and self.on_change:
             self.on_change(changed)
         return changed
@@ -273,7 +284,9 @@ class Indexer:
                 self.refresh(source_id)
             if time.monotonic() >= next_sweep:
                 next_sweep = time.monotonic() + self.sweep_interval
-                self.refresh_all()
+                # One after another: an unchanged source costs a few stat calls.
+                for source_id in list(self.registry.adapters):
+                    self.refresh(source_id)
 
     def _gap(self, source_id: str) -> float:
         return max(self.min_interval, self._cost.get(source_id, 0.0) * self.cost_factor)

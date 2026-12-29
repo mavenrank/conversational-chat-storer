@@ -17,7 +17,7 @@ import json
 import logging
 import sqlite3
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 from time import monotonic
@@ -96,6 +96,15 @@ class T3Snapshot:
     #: CCS chat id → T3 thread id.
     by_chat: dict[str, str] = field(default_factory=dict)
 
+    def privacy_key(self) -> int:
+        """Changes when anything privacy reads changes: chat mapping and lineage."""
+        return hash(
+            (
+                frozenset(self.by_chat.items()),
+                frozenset((t.id, t.parent, t.root, t.project) for t in self.threads.values()),
+            )
+        )
+
 
 class T3State:
     def __init__(self, path: Path = DEFAULT_PATH, min_interval: float = 5.0) -> None:
@@ -108,6 +117,12 @@ class T3State:
         self._stamp: tuple | None = None
         self._checked = -1e9
         self._disabled = False
+        #: Background readers (see :meth:`snapshot_for`): when the last read was,
+        #: chats already looked up and not found, and until when to keep looking.
+        self._read_at = -1e9
+        self._unmatched: set[str] = set()
+        self._recheck_until = -1e9
+        self._privacy_key = 0
 
     def _file_stamp(self) -> tuple | None:
         stamps = []
@@ -121,18 +136,50 @@ class T3State:
             stamps.append((info.st_mtime_ns, info.st_size))
         return tuple(stamps)
 
+    #: Background readers re-read at least this often...
+    background_seconds = 600.0
+    #: ...and for this long after a chat T3 Code does not know yet first shows up,
+    #: since T3 Code may record which thread it belongs to a moment after it starts.
+    new_chat_seconds = 120.0
+
+    def snapshot_for(self, chat_ids: Iterable[str]) -> T3Snapshot:
+        """The state for deciding about ``chat_ids``, re-read only when that could matter.
+
+        T3 Code writes its database all the time while any thread runs, and one
+        read costs about 8 MB, so the indexer does not re-read on every write the
+        way a page view does. It re-reads when a chat it has not seen before
+        appears (and keeps re-checking for :attr:`new_chat_seconds`), and at
+        least every :attr:`background_seconds` so lineage changes still land.
+        """
+        now = monotonic()
+        with self._lock:
+            known = self._snapshot.by_chat
+            fresh = [c for c in chat_ids if c not in known and c not in self._unmatched]
+            if fresh:
+                self._unmatched.update(fresh)
+                self._recheck_until = now + self.new_chat_seconds
+            due = now < self._recheck_until or now - self._read_at >= self.background_seconds
+        return self.snapshot() if due else self._snapshot
+
+    def privacy_version(self) -> int:
+        """Changes when a re-read changed what privacy depends on."""
+        return self._privacy_key
+
     def snapshot(self) -> T3Snapshot:
         """The current state, re-read when the database changed (at most every 5 s)."""
         with self._lock:
             if self._disabled or monotonic() - self._checked < self.min_interval:
                 return self._snapshot
             self._checked = monotonic()
+            self._read_at = self._checked
             stamp = self._file_stamp()
             if stamp is None or stamp == self._stamp:
                 return self._snapshot
             try:
                 self._snapshot = self._read()
                 self._stamp = stamp
+                self._privacy_key = self._snapshot.privacy_key()
+                self._unmatched.difference_update(self._snapshot.by_chat)
                 if self.on_change:
                     self.on_change()
             except _Unsupported as exc:

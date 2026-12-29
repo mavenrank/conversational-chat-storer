@@ -78,7 +78,12 @@ _t3.on_change = _registry.index.touch
 _privacy = Privacy(
     get_settings().archive_root.parent / "private.json", fleet_ids=default_fleet_ids_path()
 )
-_registry.private = lambda rows: _privacy.private_ids(rows, _t3.snapshot())
+# The indexer asks often; T3 Code's state is re-read for it only when that could
+# matter (a chat it has not seen, or every few minutes), see T3State.snapshot_for.
+_registry.private = lambda rows: _privacy.private_ids(
+    rows, _t3.snapshot_for([r.id for r in rows if not r.device])
+)
+_registry.privacy_version = lambda: (_privacy.rules(), _t3.privacy_version())
 _backups = ArchiveWorker(_archive, _registry, _indexer.initial_done)
 # Search reads only the backups, so other machines are never asked for anything.
 _search = SearchIndex(get_settings().archive_root.parent / "search.sqlite")

@@ -39,7 +39,7 @@ from ccsweb.models import (
     ThinkingBlock,
     Usage,
 )
-from ccsweb.sources.base import SourceAdapter
+from ccsweb.sources.base import SourceAdapter, file_stamps
 from ccsweb.sources.gemini_tools import build_tool_block
 from ccsweb.util.jsonio import read_json
 from ccsweb.util.time import parse_iso
@@ -71,6 +71,9 @@ class GeminiAdapter(SourceAdapter):
 
     def watch_paths(self) -> list[Path]:
         return [self._tmp]
+
+    def stamp(self) -> tuple:
+        return file_stamps(self._tmp.glob("*/chats/*.json")) if self._tmp.is_dir() else ()
 
     # ------------------------------------------------------------------ #
     # Discovery
