@@ -165,24 +165,33 @@ export function useLiveIndex() {
       timer: null as ReturnType<typeof setTimeout> | null,
       last: 0,
     }));
+    // A hidden tab refetches nothing: it keeps what changed and catches up,
+    // once, when it is shown again.
+    const flush = (w: (typeof windows)[number]) => {
+      w.timer = null;
+      if (document.hidden) return;
+      w.last = Date.now();
+      if (w.pending) applyIndexEvent(client, w.pending, w.parts);
+      w.pending = null;
+    };
+    const schedule = (w: (typeof windows)[number]) => {
+      if (w.timer !== null || !w.pending) return;
+      w.timer = setTimeout(() => flush(w), Math.max(0, w.last + w.ms - Date.now()));
+    };
     const unsubscribe = subscribe((event) => {
       publish({ connected: true, indexing: event.indexing });
       for (const w of windows) {
         w.pending = mergeEvents(w.pending, event);
-        if (w.timer !== null) continue;
-        w.timer = setTimeout(
-          () => {
-            w.timer = null;
-            w.last = Date.now();
-            if (w.pending) applyIndexEvent(client, w.pending, w.parts);
-            w.pending = null;
-          },
-          Math.max(0, w.last + w.ms - Date.now()),
-        );
+        if (!document.hidden) schedule(w);
       }
     });
+    const shown = () => {
+      if (!document.hidden) for (const w of windows) schedule(w);
+    };
+    document.addEventListener("visibilitychange", shown);
     return () => {
       unsubscribe();
+      document.removeEventListener("visibilitychange", shown);
       for (const w of windows) if (w.timer !== null) clearTimeout(w.timer);
     };
   }, [client]);
