@@ -379,6 +379,7 @@ class ArchiveWorker:
         return (now - saved).total_seconds() < self.refresh_seconds
 
     def run(self) -> ArchiveResult:
+        started = time.monotonic()
         with quiet.heavy:
             result = self.archive.archive_all(
                 self.registry,
@@ -388,7 +389,12 @@ class ArchiveWorker:
                 settling=self._settling,
             )
         if result.added or result.updated:
-            logger.info("Backed up %d new and %d changed chats", result.added, result.updated)
+            logger.info(
+                "Backed up %d new and %d changed chats in %.0f s",
+                result.added,
+                result.updated,
+                time.monotonic() - started,
+            )
         if self.on_done:
             self.on_done(result)
         return result

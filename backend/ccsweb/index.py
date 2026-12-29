@@ -265,7 +265,9 @@ class Indexer:
             self._wake.notify_all()
 
     def _initial(self) -> None:
+        started = time.monotonic()
         self.refresh_all()
+        logger.info("Read every source in %.0f s", time.monotonic() - started)
         self.initial_done.set()
         self.index.touch()
 

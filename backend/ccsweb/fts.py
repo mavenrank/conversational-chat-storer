@@ -20,6 +20,7 @@ from __future__ import annotations
 import logging
 import sqlite3
 import threading
+import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -208,8 +209,12 @@ class SearchIndex:
                 if not quiet.wait_until_idle(self._stop, "search indexing"):
                     return
                 try:
+                    started = time.monotonic()
                     with quiet.heavy:
-                        self.sync(entries(), load, held=held() if held else None)
+                        done = self.sync(entries(), load, held=held() if held else None)
+                    took = time.monotonic() - started
+                    if done:
+                        logger.info("Indexed %d chats for search in %.0f s", done, took)
                 except Exception:  # noqa: BLE001 - search is optional; try again later
                     logger.exception("Search indexing failed")
                 self._wake.wait(300)

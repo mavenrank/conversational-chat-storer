@@ -58,6 +58,9 @@ class CostService:
         self._remote: dict[str, CostEstimate] = {}
         self._stats: dict = {}
         self._error: str | None = None
+        #: Whether the cache on disk is behind the one in memory.
+        self._unsaved = False
+        self._priced_once = False
         self._load()
 
     def _load(self) -> None:
@@ -79,6 +82,9 @@ class CostService:
         if not self.cache_path:
             return
         with self._lock:
+            if not self._unsaved:
+                return  # nothing new: don't rewrite the whole file every pass
+            self._unsaved = False
             payload = {
                 "version": CACHE_VERSION,
                 "rates": prices_from(),
@@ -95,6 +101,8 @@ class CostService:
             os.replace(temp, self.cache_path)
         except OSError:
             logger.warning("Could not save the cost cache", exc_info=True)
+            with self._lock:
+                self._unsaved = True
 
     #: A live chat changes every few seconds; reprice at most this often.
     min_gap_seconds = 15.0
@@ -171,6 +179,7 @@ class CostService:
         with self._lock:
             self._cache.clear()
             self._remote.clear()
+            self._unsaved = True
         self.refresh(now=True)
 
     @staticmethod
@@ -200,8 +209,12 @@ class CostService:
         try:
             # Prices can wait while the machine is busy; requests still read the cache.
             quiet.wait_until_idle(_NEVER, "pricing")
+            started = monotonic()
             with quiet.heavy:
                 self._calculate()
+            if not self._priced_once:
+                self._priced_once = True
+                logger.info("Priced every chat in %.0f s", monotonic() - started)
         except Exception:  # noqa: BLE001 - surface background failure without breaking history
             logger.exception("Cost calculation failed")
             with self._lock:
@@ -306,6 +319,7 @@ class CostService:
                             priced.complete = False
                         with self._lock:
                             self._cache[summary.id] = signature, priced
+                            self._unsaved = True
                 tally(priced)
             stats["processed_sessions"] += 1
             stats["estimated_usd"] = round(estimated, 4) if stats["estimated_sessions"] else None
@@ -322,7 +336,9 @@ class CostService:
         stats["updated_at"] = datetime.now(UTC).isoformat()
         with self._lock:
             self._stats = stats
-            self._cache = {key: value for key, value in self._cache.items() if key in live_ids}
+            kept = {key: value for key, value in self._cache.items() if key in live_ids}
+            self._unsaved |= len(kept) != len(self._cache)
+            self._cache = kept
         self._save()
 
 
