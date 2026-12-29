@@ -331,3 +331,43 @@ def test_an_incomplete_estimate_from_another_machine_is_repriced_here():
     service._refresh()
     priced = service.session(summary)
     assert priced.complete and priced.approximate and priced.estimated_usd == 2.0
+
+
+def test_claude_costs_read_only_what_a_growing_transcript_added(tmp_path, monkeypatch):
+    import json
+
+    from ccsweb.pricing import estimates
+
+    def record(request_id, tokens):
+        usage = {"input_tokens": tokens, "output_tokens": 0, "cache_read_input_tokens": 0}
+        message = {"model": "claude-opus-5-5", "usage": usage, "content": []}
+        return json.dumps({"type": "assistant", "requestId": request_id, "message": message})
+
+    def total(path):
+        return sum(u.input_tokens for _m, _p, u in estimates.claude_requests(path))
+
+    path = tmp_path / "live.jsonl"
+    path.write_text(record("r1", 10) + "\n" + record("r2", 20) + "\n")
+    assert total(path) == 30
+    read_from = []
+    real_open = open
+
+    def watching_open(file, mode="r", *args, **kwargs):
+        handle = real_open(file, mode, *args, **kwargs)
+        if str(file) == str(path):
+            real_seek = handle.seek
+            handle.seek = lambda at, *a: read_from.append(at) or real_seek(at, *a)
+        return handle
+
+    monkeypatch.setattr("builtins.open", watching_open)
+    with real_open(path, "a") as handle:
+        handle.write(record("r3", 30) + "\n" + record("r4", 40))  # r4 still being written
+    assert total(path) == 100
+    assert read_from[-1] > 0  # picked up where the last pass stopped
+    with real_open(path, "a") as handle:
+        handle.write("\n")
+    assert total(path) == 100  # r4 is not counted twice once its line ends
+
+    path.write_text(record("x1", 5) + "\n")  # rewritten from the top
+    assert total(path) == 5
+    assert read_from[-1] == 0

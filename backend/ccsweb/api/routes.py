@@ -34,7 +34,7 @@ from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import PlainTextResponse, Response, StreamingResponse
 from pydantic import BaseModel, TypeAdapter
 
-from ccsweb import activity, delta, stats, tail
+from ccsweb import activity, delta, quiet, stats, tail
 from ccsweb.archive import ArchiveWorker
 from ccsweb.config import device_name, get_settings
 from ccsweb.export.markdown import session_to_markdown
@@ -50,6 +50,7 @@ from ccsweb.pricing.service import CostService
 from ccsweb.private import Privacy, default_fleet_ids_path
 from ccsweb.registry import Registry, SourceStatus
 from ccsweb.sources.t3state import T3State
+from ccsweb.sync import SyncFeed
 from ccsweb.turns import Turn, TurnHeader, build_turns, header, mark_running
 
 router = APIRouter(prefix="/api")
@@ -266,6 +267,61 @@ def list_sessions(
         local_only,
     )
     return _versioned(request, key, build)
+
+
+# Other machines ask this feed for changes since their cursor (see ccsweb.sync).
+_feed = SyncFeed(
+    _registry.index,
+    lambda: _registry.list_sessions(
+        include_subagents=True,
+        include_approval_reviews=True,
+        include_forks=True,
+        include_peers=False,
+    ),
+    _costs.session,
+)
+
+
+class SyncOut(BaseModel):
+    cursor: str
+    reset: bool
+    changed: list[SessionSummary]
+    removed: list[str]
+
+
+@router.get("/sync/sessions", response_model=SyncOut)
+def sync_sessions(
+    since: str = Query(default="", max_length=64),
+    wait: float = Query(default=0, ge=0, le=300),
+) -> Response:
+    """This machine's own chats that changed since ``since``, for another machine.
+
+    Waits up to ``wait`` seconds while nothing has changed, so an idle pair of
+    machines trades one small request every few minutes instead of whole listings.
+    """
+    answer = _feed.poll(since, wait)
+    body = SyncOut(
+        cursor=answer.cursor,
+        reset=answer.reset,
+        changed=_feed.priced(answer),
+        removed=answer.removed,
+    ).model_dump_json()
+    return Response(body, media_type="application/json", headers={"Cache-Control": "no-store"})
+
+
+def _remote(request: Request) -> bool:
+    host = request.client.host if request.client else None
+    return host not in ("127.0.0.1", "::1", "localhost", "testclient")
+
+
+def _not_while_busy(request: Request) -> None:
+    """Another machine's backup can wait while this one is in use (a game, a build)."""
+    if _remote(request):
+        reason = quiet.busy()
+        if reason:
+            raise HTTPException(
+                status_code=503, detail=f"busy: {reason}", headers={"Retry-After": "600"}
+            )
 
 
 def _local_only(request: Request) -> None:
@@ -778,7 +834,11 @@ def get_markdown(session_id: str) -> str:
 
 
 @router.get("/sessions/{session_id:path}", response_model=SessionDetail)
-def get_session(session_id: str, full: bool = Query(default=False)) -> SessionDetail:
+def get_session(
+    request: Request, session_id: str, full: bool = Query(default=False)
+) -> SessionDetail:
+    if full:
+        _not_while_busy(request)
     try:
         session = _registry.get_session(session_id)
     except PeerUnavailable as exc:
@@ -1172,8 +1232,9 @@ def hub_archive(request: Request) -> Response:
 
 
 @router.get("/hub/archive/{session_id:path}")
-def hub_archived_session(session_id: str) -> Response:
+def hub_archived_session(request: Request, session_id: str) -> Response:
     """One archived chat for the other hub, exactly as stored here."""
+    _not_while_busy(request)
     if _registry.is_private(session_id):
         raise HTTPException(status_code=404, detail="session not found")
     detail = _archive.load(session_id)

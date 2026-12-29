@@ -49,7 +49,36 @@ def main() -> None:
             "or set CCSWEB_TOKEN"
         )
 
+    import logging
+
     import uvicorn
+
+    from ccsweb import quiet
+    from ccsweb.config import get_settings
+
+    if not args.reload:
+        home = get_settings().archive_root.parent
+        if not quiet.single_instance(home):
+            print(f"Another ccsweb is already serving {home}; not starting a second.")
+            sys.exit(3)
+        applied = quiet.lower_priority(cpu_cap_percent=_cpu_cap())
+    else:
+        applied = []
+    stamp = "%(asctime)s %(levelname)s %(name)s: %(message)s"
+    logging.basicConfig(level=logging.INFO, format=stamp, datefmt="%Y-%m-%d %H:%M:%S")
+    if applied:
+        logging.getLogger("ccsweb").info("Running in the background: %s", ", ".join(applied))
+    # Every line gets a timestamp; requests are logged by ccsweb.api.app.AccessLog.
+    log_config = {
+        "version": 1,
+        "disable_existing_loggers": False,
+        "formatters": {"stamped": {"format": stamp, "datefmt": "%Y-%m-%d %H:%M:%S"}},
+        "handlers": {"out": {"class": "logging.StreamHandler", "formatter": "stamped"}},
+        "loggers": {
+            "uvicorn": {"handlers": ["out"], "level": "INFO", "propagate": False},
+            "uvicorn.error": {"handlers": ["out"], "level": "INFO", "propagate": False},
+        },
+    }
 
     # Access control trusts the socket address only. Uvicorn would otherwise
     # take X-Forwarded-For from loopback (or anyone, if FORWARDED_ALLOW_IPS=*),
@@ -61,6 +90,8 @@ def main() -> None:
             port=args.port,
             reload=args.reload,
             proxy_headers=False,
+            log_config=log_config,
+            access_log=False,
         )
         return
 
@@ -78,8 +109,24 @@ def main() -> None:
             sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         sock.bind((host, args.port))
         sockets.append(sock)
-    config = uvicorn.Config("ccsweb.api.app:app", port=args.port, proxy_headers=False)
+    config = uvicorn.Config(
+        "ccsweb.api.app:app",
+        port=args.port,
+        proxy_headers=False,
+        log_config=log_config,
+        access_log=False,
+    )
     uvicorn.Server(config).run(sockets=sockets)
+
+
+def _cpu_cap() -> int:
+    """Percent of the whole machine the server may use (``CCSWEB_CPU_CAP``, default 10)."""
+    import os
+
+    try:
+        return max(1, min(100, int(os.environ.get("CCSWEB_CPU_CAP", "10"))))
+    except ValueError:
+        return 10
 
 
 if __name__ == "__main__":

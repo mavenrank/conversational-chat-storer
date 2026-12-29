@@ -28,6 +28,7 @@ from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
+from ccsweb import quiet
 from ccsweb.archive import Archive
 from ccsweb.models import SessionDetail, SessionSummary
 from ccsweb.peers import PEER_PREFIX, Peer, PeerUnavailable, peer_id
@@ -110,9 +111,12 @@ class HubSync:
     def _loop(self) -> None:
         self.ready.wait()
         while not self._stop.is_set():
+            if not quiet.wait_until_idle(self._stop, "catching up from other hubs"):
+                return
             for hub in self.hubs():
                 try:
-                    self.sync(hub)
+                    with quiet.heavy:
+                        self.sync(hub)
                 except Exception:  # noqa: BLE001 - try again next round
                     logger.exception("Catching up from %s failed", hub.name)
             self._stop.wait(self.interval)

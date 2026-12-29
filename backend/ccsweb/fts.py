@@ -24,6 +24,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
+from ccsweb import quiet
 from ccsweb.models import SessionDetail
 from ccsweb.turns import build_turns
 
@@ -204,8 +205,11 @@ class SearchIndex:
         def loop() -> None:
             ready.wait()
             while not self._stop.is_set():
+                if not quiet.wait_until_idle(self._stop, "search indexing"):
+                    return
                 try:
-                    self.sync(entries(), load, held=held() if held else None)
+                    with quiet.heavy:
+                        self.sync(entries(), load, held=held() if held else None)
                 except Exception:  # noqa: BLE001 - search is optional; try again later
                     logger.exception("Search indexing failed")
                 self._wake.wait(300)

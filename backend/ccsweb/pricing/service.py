@@ -8,9 +8,10 @@ import os
 from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
-from threading import RLock, Thread, Timer
+from threading import Event, RLock, Thread, Timer
 from time import monotonic
 
+from ccsweb import quiet
 from ccsweb.models import SessionSummary
 from ccsweb.models.session import CostEstimate
 from ccsweb.pricing.catalog import LISTS, catalog
@@ -29,6 +30,10 @@ logger = logging.getLogger(__name__)
 
 
 CACHE_VERSION = 5
+
+
+#: Pricing has no stop signal of its own; it is a daemon thread.
+_NEVER = Event()
 
 
 class CostService:
@@ -193,7 +198,10 @@ class CostService:
 
     def _refresh(self) -> None:
         try:
-            self._calculate()
+            # Prices can wait while the machine is busy; requests still read the cache.
+            quiet.wait_until_idle(_NEVER, "pricing")
+            with quiet.heavy:
+                self._calculate()
         except Exception:  # noqa: BLE001 - surface background failure without breaking history
             logger.exception("Cost calculation failed")
             with self._lock:

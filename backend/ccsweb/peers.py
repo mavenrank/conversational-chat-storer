@@ -17,6 +17,7 @@ persistence live in :mod:`ccsweb.index`.
 
 from __future__ import annotations
 
+import gzip
 import json
 import logging
 import threading
@@ -55,6 +56,18 @@ def split_peer_id(value: str) -> tuple[str, str] | None:
 
 class PeerUnavailable(RuntimeError):
     """The machine holding a transcript could not be reached."""
+
+
+class NoSyncFeed(RuntimeError):
+    """The other machine runs an older CCS without ``/api/sync/sessions``."""
+
+
+@dataclass
+class SyncAnswer:
+    cursor: str
+    reset: bool
+    changed: list[SessionSummary]
+    removed: list[str]
 
 
 @dataclass
@@ -102,6 +115,8 @@ class Peer:
         self.url = self.url.rstrip("/")
         self._status = PeerStatus(self.name, self.url)
         self._seen_version: str | None = None
+        self._list_etag: str | None = None
+        self._listing: list[SessionSummary] | None = None
 
     def configure(self, *, url=None, poll_seconds=None, enabled=None, token=None) -> None:
         """Apply an edit from the machines page; the next poll uses it."""
@@ -122,25 +137,39 @@ class Peer:
         return self._get_with(path, {}, params)[0]
 
     def _get_with(
-        self, path: str, headers: dict[str, str], params: dict[str, Any] | None = None
+        self,
+        path: str,
+        headers: dict[str, str],
+        params: dict[str, Any] | None = None,
+        timeout: float | None = None,
     ) -> tuple[Any, str | None]:
         query = f"?{urllib.parse.urlencode(params, doseq=True)}" if params else ""
-        request = urllib.request.Request(f"{self.url}{path}{query}", headers=headers)
+        request = urllib.request.Request(
+            f"{self.url}{path}{query}", headers={"Accept-Encoding": "gzip", **headers}
+        )
         if self.token:
             request.add_header("Authorization", f"Bearer {self.token}")
-        with urllib.request.urlopen(request, timeout=self.timeout_seconds) as response:
+        with urllib.request.urlopen(request, timeout=timeout or self.timeout_seconds) as response:
             # Newer peers name their version on every answer, so no extra request.
             self._seen_version = response.headers.get("X-CCS-Version")
-            body = json.loads(response.read().decode("utf-8"))
+            raw = response.read()
+            if response.headers.get("Content-Encoding") == "gzip":
+                raw = gzip.decompress(raw)
+            body = json.loads(raw.decode("utf-8"))
             return body, response.headers.get("ETag")
 
     # Listing ----------------------------------------------------------------
 
     def fetch(self) -> list[SessionSummary] | None:
-        """This machine's listing, or ``None`` when it cannot be reached."""
+        """This machine's whole listing (older peers), or ``None`` when unreachable.
+
+        Revalidated with its ETag, so an unchanged listing costs an empty 304.
+        """
+        headers = {"If-None-Match": self._list_etag} if self._list_etag else {}
         try:
-            raw = self._get(
+            raw, etag = self._get_with(
                 "/api/sessions",
+                headers,
                 {
                     "include_subagents": "true",
                     "include_approval_reviews": "true",
@@ -151,24 +180,77 @@ class Peer:
                 },
             )
             sessions = [self._localize(SessionSummary.model_validate(s)) for s in raw]
+            self._list_etag, self._listing = etag, sessions
+        except urllib.error.HTTPError as exc:
+            if exc.code == 304 and self._listing is not None:
+                self._answered(len(self._listing))
+                return self._listing
+            self._failed(exc)
+            return None
         except (OSError, ValueError, urllib.error.URLError) as exc:
-            with self._lock:
-                self._status.online = False
-                self._status.error = _describe(exc)
-                if self.unreachable_since is None:
-                    self.unreachable_since = time.monotonic()
+            self._failed(exc)
+            return None
+        self._answered(
+            sum(not (s.is_subagent or s.is_approval_review or s.is_fork) for s in sessions)
+        )
+        return sessions
+
+    def sync(self, cursor: str, wait: float) -> SyncAnswer | None:
+        """Chats changed since ``cursor``; waits there up to ``wait`` s for a change.
+
+        ``None`` when the machine cannot be reached; :class:`NoSyncFeed` when it
+        runs an older CCS that only serves whole listings.
+        """
+        try:
+            raw, _ = self._get_with(
+                "/api/sync/sessions",
+                {},
+                {"since": cursor, "wait": int(wait)},
+                timeout=wait + 30,
+            )
+            answer = SyncAnswer(
+                cursor=str(raw["cursor"]),
+                reset=bool(raw.get("reset")),
+                changed=[self._localize(SessionSummary.model_validate(s)) for s in raw["changed"]],
+                removed=[peer_id(self.name, str(i)) for i in raw.get("removed", [])],
+            )
+        except urllib.error.HTTPError as exc:
+            if exc.code == 404:
+                raise NoSyncFeed(self.name) from exc
+            self._failed(exc)
+            return None
+        except (OSError, ValueError, KeyError, TypeError, urllib.error.URLError) as exc:
+            self._failed(exc)
             return None
         with self._lock:
             self.unreachable_since = None
             self.answered = True
             self._status.online = True
             self._status.error = None
-            self._status.session_count = sum(
-                not (s.is_subagent or s.is_approval_review or s.is_fork) for s in sessions
-            )
             self._status.last_seen = datetime.now(UTC).isoformat()
             self._status.version = self._seen_version or self._status.version
-        return sessions
+        return answer
+
+    def note_count(self, count: int) -> None:
+        with self._lock:
+            self._status.session_count = count
+
+    def _answered(self, count: int) -> None:
+        with self._lock:
+            self.unreachable_since = None
+            self.answered = True
+            self._status.online = True
+            self._status.error = None
+            self._status.session_count = count
+            self._status.last_seen = datetime.now(UTC).isoformat()
+            self._status.version = self._seen_version or self._status.version
+
+    def _failed(self, exc: Exception) -> None:
+        with self._lock:
+            self._status.online = False
+            self._status.error = _describe(exc)
+            if self.unreachable_since is None:
+                self.unreachable_since = time.monotonic()
 
     def mark_handed_over(self) -> None:
         """Not polled while ``fallback_via`` answers; its chats come through that hub."""

@@ -97,3 +97,33 @@ def test_openai_gateway_names_still_get_openai_rates():
     assert price_request("gpt-6.2-sol", "openai_token_sharing", usage) == 0.2
     # Gateways use their own published price, falling back to the lab's.
     assert price_request("gpt-6.2-sol", "github-copilot", usage) == 0.2
+
+
+def test_a_chat_still_being_written_is_backed_up_once_it_settles(tmp_path: Path):
+    import threading
+    from datetime import UTC, timedelta
+
+    from ccsweb.archive import ArchiveWorker
+
+    archive = Archive(tmp_path / "archive")
+    source = _Source(SessionIndex(None), archive)
+    worker = ArchiveWorker(archive, source.registry, threading.Event())
+
+    def live(text: str, minutes_ago: float) -> SessionDetail:
+        detail = _detail("claude:a", text)
+        detail.updated_at = datetime.now(UTC) - timedelta(minutes=minutes_ago)
+        return detail
+
+    source.show(live("first", 1))
+    assert worker.run().added == 1  # a chat with no copy yet is saved straight away
+
+    source.show(live("still typing", 0.5))
+    held = worker.run()
+    assert (held.deferred, held.updated) == (1, 0)
+
+    source.show(live("done", 11))  # quiet for longer than settle_seconds
+    assert worker.run().updated == 1
+
+    worker.refresh_seconds = 0  # a copy that is too old is refreshed even mid-chat
+    source.show(live("busy again", 0.1))
+    assert worker.run().updated == 1

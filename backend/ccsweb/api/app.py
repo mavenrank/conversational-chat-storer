@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import hmac
+import logging
 import mimetypes
+import time
 from contextlib import asynccontextmanager
 from functools import cache
 from ipaddress import ip_address
@@ -95,6 +97,52 @@ async def _lifespan(_app: FastAPI):
         stop_background()
 
 
+access_logger = logging.getLogger("ccsweb.access")
+
+
+class AccessLog:
+    """One line per request: caller, method, path, status, bytes sent and time taken.
+
+    Uvicorn's own access log has no timestamps or sizes, which is what you need to
+    tell a machine that polls too often from one that sends too much.
+    """
+
+    def __init__(self, app) -> None:
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        started = time.perf_counter()
+        sent = 0
+        status = 0
+
+        async def counting_send(message):
+            nonlocal sent, status
+            if message["type"] == "http.response.start":
+                status = message["status"]
+            elif message["type"] == "http.response.body":
+                sent += len(message.get("body", b""))
+            await send(message)
+
+        try:
+            await self.app(scope, receive, counting_send)
+        finally:
+            client = scope.get("client") or ("-", 0)
+            query = scope.get("query_string", b"").decode("latin-1")
+            path = scope.get("path", "") + (f"?{query}" if query else "")
+            access_logger.info(
+                "%s %s %s %d %dB %.0fms",
+                client[0],
+                scope.get("method", "-"),
+                path[:300],
+                status,
+                sent,
+                (time.perf_counter() - started) * 1000,
+            )
+
+
 def create_app() -> FastAPI:
     settings = get_settings()
     app = FastAPI(
@@ -158,6 +206,8 @@ def create_app() -> FastAPI:
         return {"status": "ok", "version": _version(), "schema": API_SCHEMA}
 
     _serve_web_app(app, ui_dir())
+    # Outermost, so refused requests are logged too, with what they were sent.
+    app.add_middleware(AccessLog)
     return app
 
 

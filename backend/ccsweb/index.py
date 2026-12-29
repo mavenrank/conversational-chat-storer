@@ -23,7 +23,9 @@ from collections.abc import Callable, Iterable
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+from ccsweb import quiet
 from ccsweb.models import SessionSummary
+from ccsweb.peers import NoSyncFeed
 
 logger = logging.getLogger(__name__)
 
@@ -39,6 +41,8 @@ class SessionIndex:
         self._changes: deque[tuple[int, list[str]]] = deque(maxlen=64)
         self._known: set[tuple[str, str]] = set()
         self._db: sqlite3.Connection | None = None
+        #: Notified on every version bump, for requests that wait for a change.
+        self._bumped = threading.Condition(self._lock)
         self._open()
 
     # Persistence -----------------------------------------------------------
@@ -87,6 +91,17 @@ class SessionIndex:
         with self._lock:
             row = self._rows.get(session_id)
             return row[2] if row else None
+
+    def digests(self, device: str = "") -> dict[str, str]:
+        """Each row's content digest for one machine's rows ("" is this one)."""
+        with self._lock:
+            return {sid: row[1] for sid, row in self._rows.items() if row[0][0] == device}
+
+    def wait_for_change(self, version: int, timeout: float) -> int:
+        """Block until the version moves past ``version`` or ``timeout`` passes."""
+        with self._bumped:
+            self._bumped.wait_for(lambda: self._version != version, timeout=max(0.0, timeout))
+            return self._version
 
     def changes_since(self, version: int) -> list[str] | None:
         """Ids changed after ``version``; ``None`` when too old to know."""
@@ -143,6 +158,7 @@ class SessionIndex:
                 self._version += 1
                 self._changes.append((self._version, ids))
                 self._persist(scope, [incoming[s] for s in changed], removed)
+                self._bumped.notify_all()
             return ids
 
     def touch(self) -> None:
@@ -150,6 +166,7 @@ class SessionIndex:
         with self._lock:
             self._version += 1
             self._changes.append((self._version, []))
+            self._bumped.notify_all()
 
     def _persist(self, scope, rows, removed) -> None:
         if self._db is None:
@@ -296,19 +313,92 @@ class Indexer:
             self.index.touch()  # the devices list shows who is online
         return changed
 
+    #: How long the other machine holds a "nothing changed yet" request open.
+    long_poll_seconds = 240.0
+    #: After a batch of changes, wait this long so a busy chat sends one batch a minute.
+    min_sync_gap = 60.0
+    #: Backoff bounds for unreachable machines and for older ones polled whole.
+    poll_floor = 60.0
+    poll_ceiling = 600.0
+
     def _peer_loop(self, peer) -> None:
+        """Keep one machine's rows current, asking only for what changed.
+
+        Machines with ``/api/sync/sessions`` are long-polled: the request waits
+        over there until something changes, so idle machines trade one small
+        request every few minutes. Older machines get their whole listing
+        revalidated by ETag, backing off while it stays unchanged. Either way
+        nothing is asked while this machine is busy (see :mod:`ccsweb.quiet`).
+        """
         handed_over = False
+        rows: dict[str, object] = {}
+        cursor = ""
+        legacy = False
+        delay = self.poll_floor
         while not self._stop.is_set():
-            if peer.enabled and peer.suppressed():
+            if not peer.enabled:
+                self._stop.wait(peer.list_ttl_seconds)
+                continue
+            if peer.suppressed():
                 # Its hub has it: show the hub's copies instead of a stale listing.
                 if not handed_over:
                     peer.mark_handed_over()
                     self.index.replace((peer.name, "*"), [])
                     handed_over = True
-            elif peer.enabled:
-                handed_over = False
-                self.refresh_peer(peer)
-            self._stop.wait(peer.list_ttl_seconds)
+                rows, cursor = {}, ""
+                self._stop.wait(peer.list_ttl_seconds)
+                continue
+            handed_over = False
+            if not quiet.wait_until_idle(self._stop, f"syncing with {peer.name}"):
+                return
+            was_online = peer.status().online
+            if legacy:
+                changed = self.refresh_peer(peer)
+                delay = (
+                    max(self.poll_floor, peer.list_ttl_seconds)
+                    if changed
+                    else min(self.poll_ceiling, delay * 2)
+                )
+                self._stop.wait(delay)
+                continue
+            asked = time.monotonic()
+            try:
+                answer = peer.sync(cursor, self.long_poll_seconds)
+            except NoSyncFeed:
+                legacy, delay = True, self.poll_floor
+                continue
+            online = peer.status().online
+            if answer is None:
+                if online != was_online:
+                    self.index.touch()  # the devices list shows who is online
+                self._stop.wait(delay)
+                delay = min(self.poll_ceiling, delay * 2)
+                continue
+            delay = self.poll_floor
+            if answer.reset:
+                rows = {}
+            for gone in answer.removed:
+                rows.pop(gone, None)
+            for session in answer.changed:
+                rows[session.id] = session
+            cursor = answer.cursor
+            if answer.reset or answer.changed or answer.removed:
+                listing = list(rows.values())
+                peer.note_count(
+                    sum(not (s.is_subagent or s.is_approval_review or s.is_fork) for s in listing)
+                )
+                # Older peers still list fleet chats; never take them in.
+                changed = self.index.replace((peer.name, "*"), self.registry.public(listing))
+                if changed and self.on_change:
+                    self.on_change(changed)
+                elif online != was_online:
+                    self.index.touch()
+                self._stop.wait(self.min_sync_gap)
+            else:
+                if online != was_online:
+                    self.index.touch()
+                if time.monotonic() - asked < self.long_poll_seconds / 2:
+                    self._stop.wait(self.poll_floor)  # it answered without waiting: don't spin
 
     def add_peer(self, peer) -> None:
         """Start polling a machine added from the machines page."""

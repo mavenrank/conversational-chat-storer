@@ -41,6 +41,7 @@ from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 
+from ccsweb import quiet
 from ccsweb.models import SessionDetail, SessionSummary
 
 INDEX_NAME = "index.json"
@@ -74,6 +75,8 @@ class ArchiveResult:
     unchanged: int = 0
     failed: int = 0
     skipped: int = 0
+    #: Still changing and saved recently: backed up once it settles.
+    deferred: int = 0
     errors: list[str] = field(default_factory=list)
 
 
@@ -199,11 +202,14 @@ class Archive:
         pause: Callable[[SessionSummary], float] | None = None,
         skip_device: Callable[[str], bool] | None = None,
         stop: threading.Event | None = None,
+        settling: Callable[[SessionSummary, ArchiveEntry], bool] | None = None,
     ) -> ArchiveResult:
         """Snapshot every chat whose listing changed since it was last saved.
 
         ``pause`` returns seconds to wait after reading a chat (to go easy on
-        other machines); ``skip_device`` leaves out machines that are offline.
+        other machines); ``skip_device`` leaves out machines that are offline;
+        ``settling`` holds back a chat that already has a copy and is still
+        changing, so a long chat an agent is writing is not reread every round.
         """
         result = ArchiveResult()
         if not self._run_lock.acquire(blocking=False):
@@ -230,6 +236,9 @@ class Archive:
                     continue
                 if summary.device and skip_device and skip_device(summary.device):
                     result.skipped += 1
+                    continue
+                if known and settling and settling(summary, known):
+                    result.deferred += 1
                     continue
                 try:
                     detail = registry.get_session(summary.id, use_archive=False)
@@ -318,6 +327,10 @@ class ArchiveWorker:
     """
 
     interval = 600.0
+    #: A chat with a copy is saved again once it has been quiet this long...
+    settle_seconds = 600.0
+    #: ...or when its copy is this old, even if it never goes quiet.
+    refresh_seconds = 6 * 3600.0
 
     def __init__(self, archive: Archive, registry, ready: threading.Event) -> None:
         self.archive = archive
@@ -340,10 +353,30 @@ class ArchiveWorker:
         peer = next((p for p in self.registry.peers if p.name == device), None)
         return peer is None or not peer.status().online
 
+    def _settling(self, summary: SessionSummary, known: ArchiveEntry) -> bool:
+        now = datetime.now(UTC)
+        changed = summary.updated_at
+        if changed.tzinfo is None:
+            changed = changed.replace(tzinfo=UTC)
+        if (now - changed).total_seconds() >= self.settle_seconds:
+            return False
+        try:
+            saved = datetime.fromisoformat(known.archived_at.replace("Z", "+00:00"))
+        except ValueError:
+            return False
+        if saved.tzinfo is None:
+            saved = saved.replace(tzinfo=UTC)
+        return (now - saved).total_seconds() < self.refresh_seconds
+
     def run(self) -> ArchiveResult:
-        result = self.archive.archive_all(
-            self.registry, pause=self._pause, skip_device=self._offline, stop=self._stop
-        )
+        with quiet.heavy:
+            result = self.archive.archive_all(
+                self.registry,
+                pause=self._pause,
+                skip_device=self._offline,
+                stop=self._stop,
+                settling=self._settling,
+            )
         if result.added or result.updated:
             logger.info("Backed up %d new and %d changed chats", result.added, result.updated)
         if self.on_done:
@@ -353,6 +386,8 @@ class ArchiveWorker:
     def _loop(self) -> None:
         self.ready.wait()
         while not self._stop.is_set():
+            if not quiet.wait_until_idle(self._stop, "backups"):
+                return
             try:
                 self.run()
             except Exception:  # noqa: BLE001 - keep backing up on the next round

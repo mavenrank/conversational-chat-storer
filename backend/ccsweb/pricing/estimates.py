@@ -2,9 +2,14 @@
 
 from __future__ import annotations
 
+import json
+import os
+from collections import OrderedDict
 from collections.abc import Iterable
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
+from threading import Lock
 
 from ccsweb.models import SessionDetail, SessionSummary, Usage
 from ccsweb.models.session import CostEstimate
@@ -186,24 +191,90 @@ def codex_record_requests(
     return [*modern, *((m, p, u) for t, m, p, u in legacy if t not in modern_turns)]
 
 
+@dataclass
+class _Tail:
+    """How far a growing transcript has been priced, so the next pass reads only the rest."""
+
+    head: bytes
+    offset: int
+    lines: int
+    requests: dict[str, tuple[str | None, str | None, Usage]]
+
+
+_TAILS: OrderedDict[str, _Tail] = OrderedDict()
+_TAILS_LOCK = Lock()
+#: Transcripts remembered at once; a few are live at any time.
+_TAILS_KEPT = 32
+_HEAD_BYTES = 4096
+
+
+def _claude_usage(record: dict, fallback: int, requests: dict) -> None:
+    from ccsweb.sources.claude import _parse_usage
+
+    if record.get("type") != "assistant":
+        return
+    message = record.get("message")
+    if not isinstance(message, dict):
+        return
+    usage = _parse_usage(message.get("usage"))
+    if usage is None:
+        return
+    key = str(record.get("requestId") or message.get("id") or fallback)
+    requests[key] = (message.get("model"), "anthropic", usage)
+
+
 def claude_requests(path: Path) -> Iterable[tuple[str | None, str | None, Usage]]:
     """One usage tuple per API response, read straight from the transcript.
 
     Building the whole rendered transcript just to price it was the slowest part
-    of a cost refresh; usage only needs the assistant records.
+    of a cost refresh; usage only needs the assistant records. Transcripts only
+    grow, so a chat an agent is writing is read from where the last pass stopped:
+    a 150 MB chat costs its new lines, not 150 MB, each time it is repriced. A
+    file that shrank or whose start changed is read again from the top.
     """
-    from ccsweb.sources.claude import _parse_usage
-
     requests: dict[str, tuple[str | None, str | None, Usage]] = {}
-    for index, record in enumerate(iter_jsonl(path)):
-        if record.get("type") != "assistant":
+    if path.suffix != ".jsonl":
+        for index, record in enumerate(iter_jsonl(path)):
+            _claude_usage(record, index, requests)
+        return requests.values()
+    key = str(path)
+    try:
+        with open(path, "rb") as handle:
+            head = handle.read(_HEAD_BYTES)
+            size = os.fstat(handle.fileno()).st_size
+            with _TAILS_LOCK:
+                tail = _TAILS.get(key)
+            if tail is not None and head.startswith(tail.head) and size >= tail.offset:
+                requests, offset, lines = dict(tail.requests), tail.offset, tail.lines
+            else:
+                offset, lines = 0, 0
+            handle.seek(offset)
+            data = handle.read()
+    except OSError:
+        return requests.values()
+    end = data.rfind(b"\n") + 1  # a line still being written is read next time
+    for raw in data[:end].splitlines():
+        lines += 1
+        raw = raw.strip()
+        if not raw:
             continue
-        message = record.get("message")
-        if not isinstance(message, dict):
+        try:
+            record = json.loads(raw)
+        except ValueError:
             continue
-        usage = _parse_usage(message.get("usage"))
-        if usage is None:
-            continue
-        key = str(record.get("requestId") or message.get("id") or index)
-        requests[key] = (message.get("model"), "anthropic", usage)
+        if isinstance(record, dict):
+            _claude_usage(record, lines, requests)
+    with _TAILS_LOCK:
+        _TAILS[key] = _Tail(head, offset + end, lines, dict(requests))
+        _TAILS.move_to_end(key)
+        while len(_TAILS) > _TAILS_KEPT:
+            _TAILS.popitem(last=False)
+    rest = data[end:].strip()
+    if rest:  # a last line with no newline: count it now, read it again next time
+        try:
+            record = json.loads(rest)
+        except ValueError:
+            record = None
+        if isinstance(record, dict):
+            _claude_usage(record, lines + 1, requests)
     return requests.values()
