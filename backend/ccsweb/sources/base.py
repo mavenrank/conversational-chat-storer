@@ -51,6 +51,10 @@ class SourceAdapter(ABC):
         """Whether a changed file under :meth:`watch_paths` can affect the listing."""
         return True
 
+    #: Re-read at most this often when the watcher reports changes: for sources
+    #: whose every read costs something even when little changed.
+    min_gap: float = 0.0
+
     #: Seconds after a chat's last update during which a "running" or "unknown"
     #: status can still change with time alone. 0: statuses never age.
     status_window: float = 0.0
@@ -78,14 +82,19 @@ class SourceAdapter(ABC):
 
 
 def file_stamps(paths: Iterable[Path]) -> tuple:
-    """``(path, mtime_ns, size)`` for each file that exists, sorted: a change token."""
+    """``(path, mtime_ns, size)`` for each file that exists, sorted: a change token.
+
+    An empty SQLite WAL holds no changes, however often its owner resets it (Codex
+    does every few minutes), so only its size counts.
+    """
     stamps = []
     for path in paths:
         try:
             info = path.stat()
         except OSError:
             continue
-        stamps.append((str(path), info.st_mtime_ns, info.st_size))
+        empty_wal = info.st_size == 0 and path.name.endswith("-wal")
+        stamps.append((str(path), 0 if empty_wal else info.st_mtime_ns, info.st_size))
     stamps.sort()
     return tuple(stamps)
 

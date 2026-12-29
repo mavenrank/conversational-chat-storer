@@ -554,3 +554,28 @@ def test_stamp_moves_with_rollouts_databases_and_finished_scans_but_not_shm(tmp_
     before = adapter.stamp()
     adapter.scan_cache.version += 1  # an exact count finished in the background
     assert adapter.stamp() != before
+
+
+def test_state_rows_are_reread_only_where_the_index_says_they_changed(tmp_path: Path, monkeypatch):
+    import ccsweb.sources.codex as codex
+
+    path = write(tmp_path, "chat", [meta("chat"), item("UserMessage", "u", "Question")])
+    db = state(tmp_path, path)
+    try:
+        adapter = CodexAdapter(tmp_path)
+        assert adapter.list_sessions()[0].title == "Saved name"
+        full = []
+        real = codex.read_state
+        monkeypatch.setattr(codex, "read_state", lambda root: full.append(1) or real(root))
+        # The thread was updated (as while it runs): only its row is read again.
+        db.execute("UPDATE threads SET name='Running', updated_at_ms=updated_at_ms+1000")
+        db.commit()
+        assert adapter.list_sessions()[0].title == "Running"
+        assert full == []
+        # Anything else moving (here: its activity time) reads the whole table.
+        db.execute("UPDATE threads SET name='Renamed', recency_at_ms=recency_at_ms+1")
+        db.commit()
+        assert adapter.list_sessions()[0].title == "Renamed"
+        assert full == [1]
+    finally:
+        db.close()

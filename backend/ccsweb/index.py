@@ -196,8 +196,9 @@ class SessionIndex:
 class Indexer:
     """Keeps a :class:`SessionIndex` current from local sources and other machines."""
 
-    #: Changes inside one source are coalesced at most this often...
-    min_interval = 2.0
+    #: Changes inside one source are coalesced at most this often (an agent writes
+    #: its chat every second or two; the listing need not follow each write)...
+    min_interval = 5.0
     #: ...and a source whose scan is slow waits this many times its scan time, so
     #: rescanning a busy source never takes more than a tenth of the time.
     cost_factor = 10.0
@@ -291,7 +292,12 @@ class Indexer:
                     self.refresh(source_id)
 
     def _gap(self, source_id: str) -> float:
-        return max(self.min_interval, self._cost.get(source_id, 0.0) * self.cost_factor)
+        adapter = self.registry.adapters.get(source_id)
+        return max(
+            self.min_interval,
+            self._cost.get(source_id, 0.0) * self.cost_factor,
+            getattr(adapter, "min_gap", 0.0),
+        )
 
     def _watch(self) -> None:
         try:

@@ -67,10 +67,15 @@ class OpenCodeAdapter(SourceAdapter):
         for path in (self._db_path, self._db_path.with_name("opencode.db-wal")):
             try:
                 stat = path.stat()
-                stamps.append(stat.st_mtime_ns ^ stat.st_size)
+                # An empty WAL holds nothing, however often it is reset.
+                stamps.append(stat.st_mtime_ns ^ stat.st_size if stat.st_size else 0)
             except OSError:
                 stamps.append(0)
         return stamps[0], stamps[1]
+
+    #: OpenCode writes its WAL every few seconds while it runs, and each new
+    #: connection reads the WAL's frames (about 2 MB on Fjora) before any query.
+    min_gap = 30.0
 
     def stamp(self) -> tuple[int, int]:
         return self._stamp()

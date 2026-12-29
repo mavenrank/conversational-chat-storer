@@ -16,43 +16,52 @@ from typing import Any
 
 from ccsweb.util.jsonio import iter_jsonl
 
+_STATE_COLUMNS = (
+    "id",
+    "rollout_path",
+    "created_at",
+    "updated_at",
+    "created_at_ms",
+    "updated_at_ms",
+    "recency_at",
+    "recency_at_ms",
+    "source",
+    "thread_source",
+    "cwd",
+    "title",
+    "name",
+    "model",
+    "model_provider",
+    "archived",
+    "agent_nickname",
+    "originator",
+)
 
-def read_state(root: Path) -> tuple[dict[str, dict[str, Any]], dict[str, str]]:
-    databases = sorted(
+
+def _state_databases(root: Path) -> list[Path]:
+    return sorted(
         (p for p in root.glob("state_*.sqlite") if re.fullmatch(r"state_\d+", p.stem)),
         key=lambda p: int(p.stem.split("_")[1]),
         reverse=True,
     )
-    for path in databases:
+
+
+def _connect_state(path: Path) -> sqlite3.Connection:
+    return sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=0.2)
+
+
+def _wanted(db: sqlite3.Connection) -> list[str]:
+    # Select only index metadata, never credentials or full prompts.
+    columns = {r[1] for r in db.execute("PRAGMA table_info(threads)")}
+    return [c for c in _STATE_COLUMNS if c in columns]
+
+
+def read_state(root: Path) -> tuple[dict[str, dict[str, Any]], dict[str, str]]:
+    for path in _state_databases(root):
         try:
-            with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=0.2)) as db:
+            with closing(_connect_state(path)) as db:
                 db.row_factory = sqlite3.Row
-                # Select only index metadata, never credentials or full prompts.
-                columns = {r[1] for r in db.execute("PRAGMA table_info(threads)")}
-                wanted = [
-                    c
-                    for c in (
-                        "id",
-                        "rollout_path",
-                        "created_at",
-                        "updated_at",
-                        "created_at_ms",
-                        "updated_at_ms",
-                        "recency_at",
-                        "recency_at_ms",
-                        "source",
-                        "thread_source",
-                        "cwd",
-                        "title",
-                        "name",
-                        "model",
-                        "model_provider",
-                        "archived",
-                        "agent_nickname",
-                        "originator",
-                    )
-                    if c in columns
-                ]
+                wanted = _wanted(db)
                 if "id" not in wanted:
                     continue
                 rows = {
@@ -71,6 +80,60 @@ def read_state(root: Path) -> tuple[dict[str, dict[str, Any]], dict[str, str]]:
         except (OSError, sqlite3.Error):
             continue
     return {}, {}
+
+
+def state_probe(root: Path) -> dict[str, Any] | None:
+    """A cheap fingerprint of the newest state database's threads, from its indexes.
+
+    Count, newest update and newest activity of ``threads`` plus the count of
+    spawn edges: each is answered from a covering index, so the table itself
+    (about 13 MB on Fjora) is not read. ``None`` when it cannot tell.
+    """
+    for path in _state_databases(root):
+        try:
+            with closing(_connect_state(path)) as db:
+                columns = {r[1] for r in db.execute("PRAGMA table_info(threads)")}
+                if "id" not in columns:
+                    continue
+                if "updated_at_ms" not in columns or "recency_at_ms" not in columns:
+                    return None
+                # One statement each: max() of an indexed column is a seek, but two
+                # in one statement scan the whole table.
+                count = db.execute("SELECT count(*) FROM threads").fetchone()[0]
+                updated = db.execute("SELECT max(updated_at_ms) FROM threads").fetchone()[0]
+                recency = db.execute("SELECT max(recency_at_ms) FROM threads").fetchone()[0]
+                edges = None
+                if db.execute(
+                    "SELECT 1 FROM sqlite_master WHERE name='thread_spawn_edges'"
+                ).fetchone():
+                    edges = db.execute("SELECT count(*) FROM thread_spawn_edges").fetchone()[0]
+                return {
+                    "path": str(path),
+                    "count": count,
+                    "updated": updated,
+                    "recency": recency,
+                    "edges": edges,
+                }
+        except (OSError, sqlite3.Error):
+            continue
+    return None
+
+
+def read_state_updated(path: str, since_ms: int) -> dict[str, dict[str, Any]] | None:
+    """Thread rows of one state database updated at or after ``since_ms`` (indexed)."""
+    try:
+        with closing(_connect_state(Path(path))) as db:
+            db.row_factory = sqlite3.Row
+            wanted = _wanted(db)
+            return {
+                r["id"]: dict(r)
+                for r in db.execute(
+                    f"SELECT {','.join(wanted)} FROM threads WHERE updated_at_ms >= ?",
+                    (since_ms,),
+                )
+            }
+    except (OSError, sqlite3.Error):
+        return None
 
 
 def read_names(root: Path) -> dict[str, str]:

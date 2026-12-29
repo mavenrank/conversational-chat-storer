@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import shlex
+import time
 from collections import Counter, OrderedDict
 from collections.abc import Iterable
 from datetime import UTC, datetime, timedelta
@@ -41,7 +42,9 @@ from ccsweb.sources.codex_index import (
     read_meta,
     read_names,
     read_state,
+    read_state_updated,
     read_tail,
+    state_probe,
     subagent_parent,
 )
 from ccsweb.sources.codex_scans import ScanCache
@@ -70,6 +73,8 @@ class CodexAdapter(SourceAdapter):
         #: (stamps, read_state result) and (stamp, read_names result): both files
         #: are rewritten rarely but listed every time anything else changes.
         self._state: tuple[tuple, tuple[dict, dict]] | None = None
+        self._state_probe: dict | None = None
+        self._state_read_at = 0.0
         self._names: tuple[tuple, dict] | None = None
 
     @property
@@ -117,10 +122,45 @@ class CodexAdapter(SourceAdapter):
         # Exact counts finish in the background and change the listing too.
         return file_stamps(files), self._scans.version
 
+    #: The state table is read whole (about 13 MB on Fjora) at least this often
+    #: while its database changes; in between, a probe of its indexes decides.
+    state_full_seconds = 600.0
+
     def _read_state(self) -> tuple[dict, dict]:
+        """``read_state``, reading only what changed when it can tell.
+
+        Codex writes its state database for reasons that leave the threads alone,
+        and while a thread runs it bumps that thread's ``updated_at_ms``. A probe
+        of the indexes (about 0.1 MB) decides: nothing moved, keep the rows; only
+        the newest update moved, read the rows updated since (indexed); anything
+        else, or :attr:`state_full_seconds` since the last full read, read it all.
+        """
         stamp = file_stamps(p for p in self._databases() if p.name.startswith("state_"))
-        if self._state is None or self._state[0] != stamp:
-            self._state = stamp, read_state(self.root)
+        if self._state is not None and self._state[0] == stamp:
+            return self._state[1]
+        probe = state_probe(self.root)
+        last = self._state_probe
+        now = time.monotonic()
+        if (
+            self._state is not None
+            and probe is not None
+            and last is not None
+            and now - self._state_read_at < self.state_full_seconds
+            and all(probe[k] == last[k] for k in ("path", "count", "recency", "edges"))
+        ):
+            if probe["updated"] == last["updated"]:
+                # Keep the old stamp: the next look probes again, and the periodic
+                # full read still comes round.
+                return self._state[1]
+            changed = read_state_updated(probe["path"], last["updated"] or 0)
+            if changed is not None:
+                rows, parents = self._state[1]
+                rows = {**rows, **changed}
+                self._state = stamp, (rows, parents)
+                self._state_probe = probe
+                return self._state[1]
+        self._state = stamp, read_state(self.root)
+        self._state_probe, self._state_read_at = probe, now
         return self._state[1]
 
     def _read_names(self) -> dict:
