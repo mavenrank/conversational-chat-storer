@@ -33,6 +33,30 @@ def open_text(path: Path) -> IO[str]:
     return path.open("r", encoding="utf-8", errors="replace")
 
 
+class AppendedLines:
+    """The complete lines of a binary file from ``offset`` on, read one at a time.
+
+    For transcripts read from where the last read stopped. Streaming keeps memory
+    flat: reading the rest in one go held a 200 MB transcript twice over (the
+    bytes and their split lines). Once iterated, :attr:`end` is the offset just
+    past the last complete line and :attr:`rest` the line still being written.
+    """
+
+    def __init__(self, handle: IO[bytes], offset: int) -> None:
+        self._handle = handle
+        handle.seek(offset)
+        self.end = offset
+        self.rest = b""
+
+    def __iter__(self) -> Iterator[bytes]:
+        for raw in self._handle:
+            if not raw.endswith(b"\n"):
+                self.rest = raw
+                return
+            self.end += len(raw)
+            yield raw
+
+
 def read_json(path: Path) -> Any:
     """Parse a JSON file, returning ``None`` on any read or parse failure."""
     try:

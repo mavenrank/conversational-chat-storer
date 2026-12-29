@@ -15,7 +15,7 @@ from ccsweb.models import SessionDetail, SessionSummary, Usage
 from ccsweb.models.session import CostEstimate
 from ccsweb.pricing.catalog import catalog, overrides, price_with
 from ccsweb.sources.codex import _usage
-from ccsweb.util.jsonio import iter_jsonl
+from ccsweb.util.jsonio import AppendedLines, iter_jsonl
 
 
 def prices_from() -> str:
@@ -248,28 +248,26 @@ def claude_requests(path: Path) -> Iterable[tuple[str | None, str | None, Usage]
                 requests, offset, lines = dict(tail.requests), tail.offset, tail.lines
             else:
                 offset, lines = 0, 0
-            handle.seek(offset)
-            data = handle.read()
+            appended = AppendedLines(handle, offset)  # a line being written waits
+            for raw in appended:
+                lines += 1
+                raw = raw.strip()
+                if not raw:
+                    continue
+                try:
+                    record = json.loads(raw)
+                except ValueError:
+                    continue
+                if isinstance(record, dict):
+                    _claude_usage(record, lines, requests)
     except OSError:
         return requests.values()
-    end = data.rfind(b"\n") + 1  # a line still being written is read next time
-    for raw in data[:end].splitlines():
-        lines += 1
-        raw = raw.strip()
-        if not raw:
-            continue
-        try:
-            record = json.loads(raw)
-        except ValueError:
-            continue
-        if isinstance(record, dict):
-            _claude_usage(record, lines, requests)
     with _TAILS_LOCK:
-        _TAILS[key] = _Tail(head, offset + end, lines, dict(requests))
+        _TAILS[key] = _Tail(head, appended.end, lines, dict(requests))
         _TAILS.move_to_end(key)
         while len(_TAILS) > _TAILS_KEPT:
             _TAILS.popitem(last=False)
-    rest = data[end:].strip()
+    rest = appended.rest.strip()
     if rest:  # a last line with no newline: count it now, read it again next time
         try:
             record = json.loads(rest)

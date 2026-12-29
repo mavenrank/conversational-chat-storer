@@ -66,7 +66,7 @@ from ccsweb.models import (
 from ccsweb.sources.base import SourceAdapter, file_stamps
 from ccsweb.sources.clients import describe, is_automated
 from ccsweb.sources.trim import trim_tool_output
-from ccsweb.util.jsonio import iter_jsonl, read_json
+from ccsweb.util.jsonio import AppendedLines, iter_jsonl, read_json
 from ccsweb.util.time import parse_iso
 
 _TURN_TYPES = {"user", "assistant"}
@@ -498,17 +498,16 @@ def _scan_growing(path: Path, resume: _Resume | None) -> tuple[_Scan | None, _Re
                 scanner, offset = resume.scanner, resume.offset
             else:
                 scanner, offset = _Scanner(), 0
-            handle.seek(offset)
-            data = handle.read()
+            lines = AppendedLines(handle, offset)
+            for raw in lines:
+                record = _record(raw)
+                if record is not None:
+                    scanner.feed(record)
     except OSError:
         return None, None
-    end = data.rfind(b"\n") + 1  # a line still being written is read again next time
-    for raw in data[:end].splitlines():
-        record = _record(raw)
-        if record is not None:
-            scanner.feed(record)
-    kept = _Resume(head, offset + end, scanner) if size >= _RESUME_FROM_BYTES else None
-    last = _record(data[end:])
+    # A line still being written is read again next time.
+    kept = _Resume(head, lines.end, scanner) if size >= _RESUME_FROM_BYTES else None
+    last = _record(lines.rest)
     if last is not None:
         scanner = scanner.copy()
         scanner.feed(last)
