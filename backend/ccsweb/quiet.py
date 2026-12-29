@@ -40,7 +40,8 @@ heavy = threading.Lock()
 _CACHE_SECONDS = 15.0
 _cache: tuple[float, str | None] = (0.0, None)
 _cache_lock = threading.Lock()
-_paused_reason: str | None = None
+#: What each paused job is waiting for, so each pause is logged once.
+_paused: dict[str, str] = {}
 
 
 def _threshold(name: str, default: float) -> float:
@@ -79,19 +80,18 @@ def _check() -> str | None:
 
 def wait_until_idle(stop: threading.Event, what: str, check_every: float = 60.0) -> bool:
     """Block while the machine is busy; ``False`` if ``stop`` was set meanwhile."""
-    global _paused_reason
     reason = busy()
     if reason is None:
         return not stop.is_set()
-    if reason != _paused_reason:
+    if _paused.get(what) != reason:
         logger.info("Pausing %s: %s", what, reason)
-        _paused_reason = reason
+        _paused[what] = reason
     while reason is not None:
         if stop.wait(check_every):
             return False
         reason = busy()
     logger.info("Resuming %s", what)
-    _paused_reason = None
+    _paused.pop(what, None)
     return not stop.is_set()
 
 
