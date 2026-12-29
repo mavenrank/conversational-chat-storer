@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import time
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -42,7 +43,8 @@ class OpenCodeAdapter(SourceAdapter):
     def __init__(self, root: Path | None = None) -> None:
         super().__init__(root)
         #: (file stamps, per-session usage) — see ``_usage_index``.
-        self._usage_cache: tuple[tuple[int, int], dict[str, Usage]] | None = None
+        #: (file stamps, per-session usage, last part rowid read, when last read in full)
+        self._usage_cache: tuple[tuple[int, int], dict[str, Usage], int, float] | None = None
 
     @staticmethod
     def default_root() -> Path:
@@ -135,33 +137,55 @@ class OpenCodeAdapter(SourceAdapter):
         finally:
             conn.close()
 
+    #: Parts are only ever added, so the usage index reads new rows; it is read
+    #: in full this often anyway, in case a row was rewritten in place.
+    full_usage_seconds = 6 * 3600.0
+
     def _usage_index(self, conn: sqlite3.Connection) -> dict[str, Usage]:
         """Token totals per session, aggregated from ``step-finish`` parts.
 
         Usage lives only on those parts, so a per-session figure needs a scan of
-        them. On a 457 MB store that is ~8.4k rows and about 2.5s, so the result
-        is cached against the database and WAL stamps; any write changes one.
+        them, and the store grows without limit (4.4 GB on Fjora by 12-2026, where
+        a full scan read about 2 GB). The result is cached against the database
+        and WAL stamps. When they change (OpenCode writes all the time while it
+        runs), only parts added since the last read are scanned. The table is read
+        again from the top every :attr:`full_usage_seconds`, or if rows vanished.
         """
         stamp = self._stamp()
-        if self._usage_cache is not None and self._usage_cache[0] == stamp:
-            return self._usage_cache[1]
-
-        totals: dict[str, Usage] = {}
+        cached = self._usage_cache
+        if cached is not None and cached[0] == stamp:
+            return cached[1]
         try:
-            rows = conn.execute("SELECT session_id, data FROM part WHERE data LIKE '%step-finish%'")
+            top = conn.execute("SELECT max(rowid) FROM part").fetchone()[0] or 0
         except sqlite3.Error:
             return {}
+        if (
+            cached is not None
+            and cached[2] <= top
+            and time.monotonic() - cached[3] < self.full_usage_seconds
+        ):
+            totals, since, full_at = dict(cached[1]), cached[2], cached[3]
+        else:
+            totals, since, full_at = {}, 0, time.monotonic()
+        try:
+            # Bounded above too: a part written during the scan is read next time, once.
+            rows = conn.execute(
+                "SELECT session_id, data FROM part"
+                " WHERE rowid > ? AND rowid <= ? AND data LIKE '%step-finish%'",
+                (since, top),
+            )
+            for session_id, raw in rows:
+                part = _loads(raw)
+                if part.get("type") != "step-finish":
+                    continue
+                usage, _ = parse_step_finish(part)
+                if usage is None:
+                    continue
+                totals[session_id] = totals.get(session_id, Usage()) + usage
+        except sqlite3.Error:
+            return cached[1] if cached is not None else {}
 
-        for session_id, raw in rows:
-            part = _loads(raw)
-            if part.get("type") != "step-finish":
-                continue
-            usage, _ = parse_step_finish(part)
-            if usage is None:
-                continue
-            totals[session_id] = totals.get(session_id, Usage()) + usage
-
-        self._usage_cache = (stamp, totals)
+        self._usage_cache = (stamp, totals, top, full_at)
         return totals
 
     # ------------------------------------------------------------------ #

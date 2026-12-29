@@ -221,3 +221,28 @@ def test_opaque_reasoning_is_dropped():
 def test_step_finish_without_tokens():
     usage, cost = parse_step_finish({"type": "step-finish", "reason": "stop"})
     assert usage is None and cost is None
+
+
+def test_usage_index_reads_only_parts_added_since_last_time(root: Path):
+    def finish(tokens: int) -> dict:
+        return {"type": "step-finish", "reason": "stop", "tokens": {"input": tokens, "output": 0}}
+
+    adapter = OpenCodeAdapter(root)
+
+    def totals() -> int:
+        conn = adapter._connect()
+        try:
+            return adapter._usage_index(conn)["ses_root"].input_tokens
+        finally:
+            conn.close()
+
+    _add_message(root, "m1", "ses_root", {"role": "assistant"}, [finish(100)])
+    assert totals() == 100
+    first_top = adapter._usage_cache[2]
+    adapter._usage_cache = (("stale",), *adapter._usage_cache[1:])  # as if OpenCode wrote
+    _add_message(root, "m2", "ses_root", {"role": "assistant"}, [finish(20)])
+    assert totals() == 120  # the old part was not counted twice...
+    assert adapter._usage_cache[2] > first_top  # ...and only rows past it were read
+    adapter.full_usage_seconds = 0  # a periodic full read gives the same answer
+    adapter._usage_cache = (("stale",), *adapter._usage_cache[1:])
+    assert totals() == 120
