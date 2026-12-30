@@ -68,6 +68,11 @@ def main() -> None:
     logging.basicConfig(level=logging.INFO, format=stamp, datefmt="%Y-%m-%d %H:%M:%S")
     # One line per file change is noise; the indexer says what it read.
     logging.getLogger("watchfiles").setLevel(logging.WARNING)
+    from ccsweb.version import version
+
+    logging.getLogger("ccsweb").info(
+        "ccsweb %s starting on %s, port %d", version(), ", ".join(hosts), args.port
+    )
     if applied:
         logging.getLogger("ccsweb").info("Running in the background: %s", ", ".join(applied))
     # Every line gets a timestamp; requests are logged by ccsweb.api.app.AccessLog.

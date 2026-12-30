@@ -7,7 +7,6 @@ import logging
 import mimetypes
 import time
 from contextlib import asynccontextmanager
-from functools import cache
 from ipaddress import ip_address
 from pathlib import Path
 
@@ -18,6 +17,7 @@ from fastapi.responses import FileResponse, JSONResponse
 
 from ccsweb.api.routes import router, start_background, stop_background
 from ccsweb.config import access_token, allowed_clients, extra_hosts, get_settings
+from ccsweb.version import version
 
 
 def _loopback(host: str | None) -> bool:
@@ -79,13 +79,8 @@ def _origin_ok(origin: str, hosts: set[str], cors: list[str]) -> bool:
 API_SCHEMA = "2"
 
 
-@cache
-def _version() -> str:
-    version_file = Path(__file__).resolve().parents[3] / "VERSION.txt"
-    try:
-        return version_file.read_text(encoding="utf-8").strip()
-    except OSError:
-        return "0.0.0"
+# The one version, from VERSION.txt (see ccsweb.version).
+_version = version
 
 
 @asynccontextmanager

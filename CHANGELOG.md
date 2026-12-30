@@ -7,6 +7,61 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-30
+
+The first version cut since the 0.1.0 scaffold. It counts the milestones since
+then: the move to a web app (0.2), history from the other machines (0.3),
+backups, pricing and the full UI (0.4), fleet privacy and two hubs (0.5), and
+the load-fix round (0.6). From here on every shipped change bumps the version
+(see `AGENTS.md`).
+
+### Performance (load-fix round, 2026-12-29 and 2026-12-30)
+
+- **Change-only sync.** Other machines ask `GET /api/sync/sessions?since=` and
+  get only the chats that changed, held open while nothing has (763 B per
+  request instead of 2.98 MB).
+- **Nothing is read while nothing changed.** Every source is checked by file
+  metadata first and skipped when unchanged. Codex re-reads only the state rows
+  its indexes say moved, OpenCode only the messages added since the last read,
+  and growing transcripts are streamed from where the last read stopped. On
+  Fjora, 15 idle minutes went from 5,850 MB read and 0.42% CPU to quiet
+  minutes reading 0 MB at 0.11% CPU and under 200 MB of RAM.
+- **CCS steps aside only for games** (exclusive full-screen 3D, store-folder
+  games, or a full-screen window with its own 3D load), CPU or GPU above 50%,
+  or a low battery. It never waits more than 15 minutes, then catches up at a
+  capped rate.
+
+### Fixed
+
+- A chat whose T3 Code thread moves into a fleet project leaves every answer
+  (listings, the sync feed, single chats, search) within 5 s, not after up to
+  10 minutes. The check reads about 25 KB of T3 Code's indexes per change.
+- On Windows the server stays at below-normal priority in background mode.
+  Entering background mode reset the priority class to Normal.
+
+### Added (2026-12-22 to 2026-12-25)
+
+- **Every machine's history in one place.** Peers over Tailscale, each allowing
+  only the hubs; offline machines are reported, and archives fill in chats a
+  tool has since deleted.
+- **Two hubs** (Fjora and friday-mba) that catch each other up, with only one
+  awake hub polling the fragile machines.
+- **Automatic backups**, prices from models.dev and LiteLLM, a spending ledger
+  next to API-equivalent value, links to Delta projects.
+- **The full UI**: a URL for every view, chats shown as turns with a minimap,
+  live tail, each chat's family of agents and what it is doing now, search with
+  a Ctrl+K palette, and overview, statistics, projects, machines, agents,
+  spending and settings pages. Installable as an app.
+- **Fleet chats are private.** Chats in fleet folders, fleet T3 Code projects
+  or pinned in `private.json` / `private-threads.txt` are never indexed, listed,
+  served, backed up or searched. `ccsweb fleet-export` and `purge-private` hand
+  them to the fleet and remove CCS's copies.
+
+### Security
+
+- Access control trusts only the socket address (`proxy_headers` off), and
+  DNS-rebound hosts and cross-site writes are refused.
+
 ### Project migration
 
 - Continue the original `conversational-chat-storer` Git history with the web
@@ -228,5 +283,6 @@ real on-disk data:
 - The opencode database is opened with `immutable=1`, taking no locks against a
   possibly-running agent.
 
-[Unreleased]: https://github.com/kaitranntt/ccs-web/compare/v0.1.0...HEAD
-[0.1.0]: https://github.com/kaitranntt/ccs-web/releases/tag/v0.1.0
+[Unreleased]: https://github.com/mavenrank/conversational-chat-storer/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/mavenrank/conversational-chat-storer/releases/tag/v0.6.0
+[0.1.0]: https://github.com/mavenrank/conversational-chat-storer/tree/ff92d1d
