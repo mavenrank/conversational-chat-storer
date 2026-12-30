@@ -18,7 +18,7 @@ import logging
 import sqlite3
 import threading
 from collections.abc import Callable, Iterable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from time import monotonic
 
@@ -123,6 +123,14 @@ class T3State:
         self._unmatched: set[str] = set()
         self._recheck_until = -1e9
         self._privacy_key = 0
+        #: The privacy watch (see :meth:`check_privacy`): its own read-only connection,
+        #: what it last looked at, and the private projects it last found.
+        self._probe_db: sqlite3.Connection | None = None
+        self._probe_key: tuple | None = None
+        self._probe_retry = -1e9
+        self._projects_mark: object = None
+        self._private_projects: dict[str, str] | None = None
+        self._probe_wanted: frozenset[str] | None = None
 
     def _file_stamp(self) -> tuple | None:
         stamps = []
@@ -188,6 +196,105 @@ class T3State:
             except sqlite3.Error as exc:
                 log.info("T3 Code state unavailable for now: %s", exc)
             return self._snapshot
+
+    #: How often the privacy watch looks; a chat that turns private drops out this fast.
+    privacy_seconds = 5.0
+
+    def check_privacy(self, projects: Iterable[str]) -> bool:
+        """Notice within seconds that a listed chat's thread moved into a private project.
+
+        The indexer's copy of T3 Code's state is re-read fully only for new chats or
+        every :attr:`background_seconds` (one read is about 8 MB). This looks only
+        when the database changed, and reads only two small index ranges, about
+        10-20 KB: whether any project changed (to re-learn which are private) and
+        which threads are in the private ones now. A known thread found newly in one
+        gets that project in the held snapshot, so everything privacy decides
+        (listings, the sync feed, single chats, search) leaves its chats out at
+        once, and :attr:`on_change` is called. Returns whether that happened.
+
+        ``projects`` are the private project titles (``Rules.t3_projects``).
+        """
+        wanted = frozenset(p.lower() for p in projects)
+        with self._lock:
+            if self._disabled or monotonic() < self._probe_retry:
+                return False
+            stamp = self._file_stamp()
+            key = (stamp, wanted)
+            if stamp is None or key == self._probe_key:
+                return False
+            if stamp == self._stamp:
+                self._probe_key = key  # the full read just saw this very state
+                return False
+            try:
+                moved = self._probe(wanted)
+            except sqlite3.Error as exc:
+                log.debug("T3 Code privacy check failed: %s", exc)
+                self._close_probe()
+                self._probe_retry = monotonic() + 60.0
+                return False
+            self._probe_key = key
+            if not moved:
+                return False
+            threads = dict(self._snapshot.threads)
+            for thread_id, title in moved.items():
+                threads[thread_id] = replace(threads[thread_id], project=title)
+            self._snapshot = replace(self._snapshot, threads=threads)
+            self._privacy_key = self._snapshot.privacy_key()
+        log.info("%d T3 Code thread(s) moved into a private project", len(moved))
+        if self.on_change:
+            self.on_change()
+        return True
+
+    def _probe(self, wanted: frozenset[str]) -> dict[str, str]:
+        """Known threads now in a private project their snapshot does not show."""
+        if self._probe_db is None:
+            self._probe_db = sqlite3.connect(
+                f"{self.path.as_uri()}?mode=ro", uri=True, timeout=2, check_same_thread=False
+            )
+        db = self._probe_db
+        # An index seek: one or two pages.
+        (mark,) = db.execute("SELECT MAX(updated_at) FROM projection_projects").fetchone()
+        if (
+            self._private_projects is None
+            or mark != self._projects_mark
+            or (wanted != self._probe_wanted)
+        ):
+            self._private_projects = {
+                project_id: title
+                for project_id, title in db.execute(
+                    "SELECT project_id, title FROM projection_projects"
+                )
+                if (title or "").lower() in wanted
+            }
+            self._projects_mark, self._probe_wanted = mark, wanted
+        if not self._private_projects:
+            return {}
+        ids = sorted(self._private_projects)
+        # Only the private projects' range of an index that starts with project_id.
+        rows = db.execute(
+            "SELECT thread_id, project_id FROM orchestration_v2_projection_threads"
+            f" WHERE project_id IN ({','.join('?' * len(ids))})",
+            ids,
+        )
+        moved = {}
+        for thread_id, project_id in rows:
+            title = self._private_projects[project_id]
+            thread = self._snapshot.threads.get(thread_id)
+            if thread is not None and thread.project != title:
+                moved[thread_id] = title
+        return moved
+
+    def _close_probe(self) -> None:
+        if self._probe_db is not None:
+            try:
+                self._probe_db.close()
+            except sqlite3.Error:
+                pass
+            self._probe_db = None
+
+    def close(self) -> None:
+        with self._lock:
+            self._close_probe()
 
     def _read(self) -> T3Snapshot:
         uri = f"{self.path.as_uri()}?mode=ro"

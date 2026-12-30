@@ -33,13 +33,13 @@ from __future__ import annotations
 import json
 import logging
 import threading
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field, replace
 from fnmatch import fnmatchcase
 from pathlib import Path
 
 from ccsweb.models import SessionSummary
-from ccsweb.sources.t3state import T3Snapshot
+from ccsweb.sources.t3state import T3Snapshot, T3State
 
 logger = logging.getLogger(__name__)
 
@@ -173,6 +173,67 @@ class Privacy:
                     hidden.add(row.id)
                     changed = True
         return hidden
+
+
+class PrivacyWatch:
+    """Every few seconds: did anything make a chat private? Then say so at once.
+
+    Listings, the sync feed and single chats all ask :class:`Privacy` as they go
+    out, but answers built earlier are reused until the index changes, and the
+    sync feed only looks again when it does. So when a rule file changes, or T3
+    Code moves a known thread into a private project (:meth:`T3State.check_privacy`),
+    ``on_change`` (the index's ``touch``) makes every one of them look again.
+    Costs a few stat calls per look, plus about 10-20 KB read when T3 Code wrote.
+    """
+
+    def __init__(
+        self,
+        privacy: Privacy,
+        t3: T3State | None,
+        on_change: Callable[[], None],
+        interval: float | None = None,
+    ) -> None:
+        self.privacy = privacy
+        self.t3 = t3
+        self.on_change = on_change
+        self.interval = (
+            interval if interval is not None else (t3.privacy_seconds if t3 is not None else 5.0)
+        )
+        self._rules: Rules | None = None
+        self._stop = threading.Event()
+        self._thread: threading.Thread | None = None
+
+    def check(self) -> bool:
+        """Look once; returns whether something may have turned private."""
+        rules = self.privacy.rules()
+        changed = self._rules is not None and rules != self._rules
+        self._rules = rules
+        # T3State calls its own on_change (the same touch) when a thread moved.
+        moved = self.t3.check_privacy(rules.t3_projects) if self.t3 is not None else False
+        if changed:
+            self.on_change()
+        return changed or moved
+
+    def _loop(self) -> None:
+        while not self._stop.wait(self.interval):
+            try:
+                self.check()
+            except Exception:  # noqa: BLE001 - keep watching
+                logger.exception("Privacy check failed")
+
+    def start(self) -> None:
+        if self._thread is not None and self._thread.is_alive():
+            return
+        self._stop.clear()
+        self.check()
+        self._thread = threading.Thread(target=self._loop, name="ccs-privacy", daemon=True)
+        self._thread.start()
+
+    def stop(self) -> None:
+        self._stop.set()
+        if self._thread is not None:
+            self._thread.join(timeout=5)
+            self._thread = None
 
 
 def _read(path: Path) -> Rules:

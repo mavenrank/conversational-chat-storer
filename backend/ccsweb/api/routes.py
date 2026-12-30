@@ -47,7 +47,7 @@ from ccsweb.models import Block, Message, SessionDetail, SessionSummary, Usage
 from ccsweb.peers import PeerUnavailable
 from ccsweb.pricing import catalog as prices
 from ccsweb.pricing.service import CostService
-from ccsweb.private import Privacy, default_fleet_ids_path
+from ccsweb.private import Privacy, PrivacyWatch, default_fleet_ids_path
 from ccsweb.registry import Registry, SourceStatus
 from ccsweb.sources.t3state import T3State
 from ccsweb.sync import SyncFeed
@@ -84,6 +84,9 @@ _registry.private = lambda rows: _privacy.private_ids(
     rows, _t3.snapshot_for([r.id for r in rows if not r.device])
 )
 _registry.privacy_version = lambda: (_privacy.rules(), _t3.privacy_version())
+# ...and a chat that turns private (a rule file, or T3 Code moving its thread into
+# a fleet project) leaves every answer within seconds, see PrivacyWatch.
+_privacy_watch = PrivacyWatch(_privacy, _t3, _registry.index.touch)
 _backups = ArchiveWorker(_archive, _registry, _indexer.initial_done)
 # Search reads only the backups, so other machines are never asked for anything.
 _search = SearchIndex(get_settings().archive_root.parent / "search.sqlite")
@@ -132,6 +135,7 @@ def _held_from_search() -> set[str]:
 def start_background() -> None:
     """Index, price and back up in the background; requests only read the results."""
     _indexer.start()
+    _privacy_watch.start()
     _costs.refresh()
     _backups.start()
     _prices.start()
@@ -146,6 +150,8 @@ def start_background() -> None:
 
 
 def stop_background() -> None:
+    _privacy_watch.stop()
+    _t3.close()
     _indexer.stop()
     _backups.stop()
     _prices.stop()
