@@ -438,11 +438,12 @@ def _lower_windows(cpu_cap_percent: int) -> list[str]:
     me = ctypes.c_void_p(k32.GetCurrentProcess())
     applied: list[str] = []
     BELOW_NORMAL, BACKGROUND_BEGIN = 0x00004000, 0x00100000
-    if k32.SetPriorityClass(me, BELOW_NORMAL):
-        applied.append("below-normal priority")
-    # Background mode: very low I/O and memory priority for the whole process.
+    # Background mode: very low I/O and memory priority for the whole process. It
+    # also resets the priority class to Normal, so below-normal must come after it.
     if k32.SetPriorityClass(me, BACKGROUND_BEGIN):
         applied.append("low I/O priority")
+    if k32.SetPriorityClass(me, BELOW_NORMAL) and k32.GetPriorityClass(me) == BELOW_NORMAL:
+        applied.append("below-normal priority")
 
     class Throttle(ctypes.Structure):
         _fields_ = [

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import subprocess
+import sys
 import threading
 
 import pytest
@@ -119,3 +121,28 @@ def test_only_games_count_as_full_screen_busy(monkeypatch):
     assert quiet._game() is None
     monkeypatch.setattr(shell, "SHQueryUserNotificationState", notification(3))
     assert quiet._game() == "a full-screen game is running"  # exclusive full-screen 3D
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows priority classes")
+def test_background_mode_keeps_below_normal_priority_and_very_low_io():
+    """Background mode resets the priority class to Normal; below-normal must survive it.
+
+    Runs in its own process: the CPU cap's job object would otherwise hold this one.
+    """
+    probe = (
+        "import ctypes\n"
+        "from ccsweb import quiet\n"
+        "applied = quiet.lower_priority()\n"
+        "k = ctypes.windll.kernel32\n"
+        "k.GetCurrentProcess.restype = ctypes.c_void_p\n"
+        "me = ctypes.c_void_p(k.GetCurrentProcess())\n"
+        "io = ctypes.c_ulong()\n"
+        "ctypes.windll.ntdll.NtQueryInformationProcess(me, 33, ctypes.byref(io), 4, None)\n"
+        "print(hex(k.GetPriorityClass(me)), io.value, '|'.join(applied))\n"
+    )
+    out = subprocess.run(
+        [sys.executable, "-c", probe], capture_output=True, text=True, check=True, timeout=60
+    ).stdout.split(maxsplit=2)
+    assert out[0] == "0x4000"  # BELOW_NORMAL_PRIORITY_CLASS, not NORMAL (0x20)
+    assert out[1] == "0"  # IoPriorityVeryLow
+    assert "below-normal priority" in out[2] and "low I/O priority" in out[2]
